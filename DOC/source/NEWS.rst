@@ -3,78 +3,78 @@
 Version 2020.03.0
 -----------------
 
-- Nombre de GLL enlev� des fichiers mat.dat et mater.in
+- Nombre de GLL enlev\'e des fichiers mat.dat et mater.in
 
 - ngll defini dans input.spec (un seul valeur)
 
 Version 2016.11.0
 -----------------
 
-- Loi materiau non-linéaire
+- Loi materiau non-lin\'eaire
 
-- Les PML peuvent être définies sur plusieurs couches.
+- Les PML peuvent être d\'efinies sur plusieurs couches.
 
-- Mise en données :
+- Mise en donn\'ees :
 
-  - On peut maintenant spécifier des grilles cartésiennes de
-    propriétés matériaux qui seront interpolées sur le maillage
-    SEM. (uniformisation des champs aléatoires, modèles EarthChunk,
+  - On peut maintenant sp\'ecifier des grilles cart\'esiennes de
+    propri\'et\'es mat\'eriaux qui seront interpol\'ees sur le maillage
+    SEM. (uniformisation des champs al\'eatoires, modèles EarthChunk,
     PREM, etc...)
 
-  - On peut définir des Ondes Planes, conditions de Neumann et de Dirichlet sur les surfaces
+  - On peut d\'efinir des Ondes Planes, conditions de Neumann et de Dirichlet sur les surfaces
     du maillage
 
 - Sorties :
 
   - (snapshots et capteurs) : ajout de l'energie d'onde P et S, et des
-    tenseurs de contraintes. Possibilité de sortir les dérivées spatiales du
-    déplacement pour les capteurs.
+    tenseurs de contraintes. Possibilit\'e de sortir les d\'eriv\'ees spatiales du
+    d\'eplacement pour les capteurs.
 
-  - Sélection des types de sorties depuis le fichier ``input.spec``
+  - S\'election des types de sorties depuis le fichier ``input.spec``
 
   - On distingue des champs aux noeuds et aux mailles
 
 - Optimisation du code :
 
-  - restructuration du stockage interne des données pour permettre la vectorisation
+  - restructuration du stockage interne des donn\'ees pour permettre la vectorisation
     sur les architectures modernes
 
   - Compilation avec gfortran 6.2 / Intel 17
 
 - Partitionneur :
 
-  - optimisations, réécriture.
+  - optimisations, r\'e\'ecriture.
 
-  - équilibrage de charge : prise en compte de coût différent selon le type de maille
+  - \'equilibrage de charge : prise en compte de coût diff\'erent selon le type de maille
     (solide, fluide, solide PML, fluide PML)
 
-  - le mailleur automatique (cube) peu définir des PMLs sur plusieurs couches
+  - le mailleur automatique (cube) peu d\'efinir des PMLs sur plusieurs couches
 
   - lecture de maillage au format Abaqus, UNV, HDF5, GMSH
 
-- Génération de champs aléatoire :
+- G\'en\'eration de champs al\'eatoire :
 
-  - la génération est maintenant indépendante du lancement de SEM.
+  - la g\'en\'eration est maintenant ind\'ependante du lancement de SEM.
 
-  - La mise en données s'appuie sur la lecture de champ cartésiens avec interpolation
+  - La mise en donn\'ees s'appuie sur la lecture de champ cart\'esiens avec interpolation
 
-  - La génération des champs est parallélisée
+  - La g\'en\'eration des champs est parall\'elis\'ee
 
-- SEM2D : partitionneur, introduction d'éléments de type DG, PML convolutionnelles.
+- SEM2D : partitionneur, introduction d'\'el\'ements de type DG, PML convolutionnelles.
 
-- Documentation : mise à jour et compléments
+- Documentation : mise à jour et compl\'ements
 
 Travaux en cours:
 
-- Optimisation : parallélisation hybride OpenMP
+- Optimisation : parall\'elisation hybride OpenMP
 
-- Compilation en mode simple précision
+- Compilation en mode simple pr\'ecision
 
 - PML Convolutionnelles (3D)
 
 Statistiques :
 
-539 fichiers modifiés,
+539 fichiers modifi\'es,
 104879 insertions de lignes,
 26981 suppressions,
 10 contributeurs.
@@ -87,48 +87,48 @@ Version 2015.02.1
 Version 2015.02.0
 -----------------
 
-Ci-dessous sont recensées les nouveautés et modifications apportées
+Ci-dessous sont recens\'ees les nouveaut\'es et modifications apport\'ees
 depuis la dernière version :
 
-- Développement d'un partitionneur pour SEM 2D / C++ (LA)
+- D\'eveloppement d'un partitionneur pour SEM 2D / C++ (LA)
 
-- Entrées/sorties HDF5 pour SEM2D, sauvegarde de l'accélération dans les snapshots (LA)
+- Entr\'ees/sorties HDF5 pour SEM2D, sauvegarde de l'acc\'el\'eration dans les snapshots (LA)
 
 - Nouvelle option (``dim``) obligatoire, permet :
 
   - la direction des pulses est maintenant un vecteur quelconque.
 
-  - les vecteurs sont spécifiés en 2D pour Sem2D (``dim=2``) et non plus en X (Y=0) Z.
+  - les vecteurs sont sp\'ecifi\'es en 2D pour Sem2D (``dim=2``) et non plus en X (Y=0) Z.
 
   - tenseur moment quelconque en 2D
 
-- Nouveau format pour la spécification des capteurs (intégré à ``input.spec``)
+- Nouveau format pour la sp\'ecification des capteurs (int\'egr\'e à ``input.spec``)
 
 - Model global EarthChunk (ML)
 
-- Calcul de l'énergie totale pour Sem 2D (ST) (option ``output_total_energy``)
+- Calcul de l'\'energie totale pour Sem 2D (ST) (option ``output_total_energy``)
 
 - Mailleur et SEM3D :
 
   - condition de type Dirichlet (P=0) pour les fluides (LG)
 
-- Génération de champs aléatoires de propriétés pour les paramètres de Lamé (RC, ECP)
+- G\'en\'eration de champs al\'eatoires de propri\'et\'es pour les paramètres de Lam\'e (RC, ECP)
 
 - Corrections de bug :
 
   - Compilation en mode MPI=off.
 
-  - Position des récepteurs, récepteurs et sources dans les éléments à 27 noeuds.
+  - Position des r\'ecepteurs, r\'ecepteurs et sources dans les \'el\'ements à 27 noeuds.
 
-  - Fin de calcul pour différents cas (Solide-Fluide, Solide-Fluide avec atténuation).
+  - Fin de calcul pour diff\'erents cas (Solide-Fluide, Solide-Fluide avec att\'enuation).
 
-  - Calcul des coefficients utilisés pour l'atténuation. (LG)
+  - Calcul des coefficients utilis\'es pour l'att\'enuation. (LG)
 
   - Protection/reprise pour les cas Solide-Fluide.
 
-  - Les paramètres d'intégration de Newmark sont toujours fixés, mais
-    ne l'étaient pas pour les PMLs, on pouvait donc avoir un jeu de
-    paramètres différents pour le milieu solide et le milieu
+  - Les paramètres d'int\'egration de Newmark sont toujours fix\'es, mais
+    ne l'\'etaient pas pour les PMLs, on pouvait donc avoir un jeu de
+    paramètres diff\'erents pour le milieu solide et le milieu
     solide+PML.
 
 - Performance :
@@ -141,197 +141,197 @@ depuis la dernière version :
 
   - Optimisation mailleur 3D pour les gros cas (LG).
 
-  - Optimisation routine de calcul de l'atténuation.
+  - Optimisation routine de calcul de l'att\'enuation.
 
 Version 2013.12
 ---------------
 
-- Stabilisation des éléments fluides et couplage fluide/solide.
+- Stabilisation des \'el\'ements fluides et couplage fluide/solide.
 
-- Nouvelles fonctions d'évolution temporelle des sources (square, tanh, ...)
+- Nouvelles fonctions d'\'evolution temporelle des sources (square, tanh, ...)
 
-- La limite maximum du nombre de processeurs gérés par le mailleur est
-  portée à 8192 (1024 précédemment). La consommation mémoire excessive
-  (en nombre de processeurs * nombre de mailles) est résolue. On a
+- La limite maximum du nombre de processeurs g\'er\'es par le mailleur est
+  port\'ee à 8192 (1024 pr\'ec\'edemment). La consommation m\'emoire excessive
+  (en nombre de processeurs * nombre de mailles) est r\'esolue. On a
   maintenant une consommation proportionnelle à : nombre de mailles x
   nombre de processeurs voisins.
 
-- Un paramètre ``amplitude`` global pour toutes les fonctions temporelles est ajouté.
+- Un paramètre ``amplitude`` global pour toutes les fonctions temporelles est ajout\'e.
 
-- La dépendance sur la librairie HDF5 est maintenant obligatoire.
+- La d\'ependance sur la librairie HDF5 est maintenant obligatoire.
 
-- Le mailleur accepte un format HDF5 (d'un structure semblable au format UNV) en entrée.
-  Cela permet de gérer de gros maillages, beaucoup trop longs à lire dans un format texte.
+- Le mailleur accepte un format HDF5 (d'un structure semblable au format UNV) en entr\'ee.
+  Cela permet de g\'erer de gros maillages, beaucoup trop longs à lire dans un format texte.
 
 - Limitation du nombre de sorties texte du code pour passer des codes sur un grand nombre
   de processeurs.
 
-- Bugfix: le paramètre ``mpml`` était ignoré.
+- Bugfix: le paramètre ``mpml`` \'etait ignor\'e.
 
-- Bugfix: le mailleur ne libérait pas immédiatement les ressources
+- Bugfix: le mailleur ne lib\'erait pas imm\'ediatement les ressources
   HDF5, ce qui induisait des temps très longs de flush en fin de
   job pour les gros maillages.
 
-  Ce temps étant décompté après l'épilogue MPI (ie après l'appel à ``MPI_Finalize``),
-  le processus était considéré comme bloqué et tué avant la fin par ``mpirun``.
+  Ce temps \'etant d\'ecompt\'e après l'\'epilogue MPI (ie après l'appel à ``MPI_Finalize``),
+  le processus \'etait consid\'er\'e comme bloqu\'e et tu\'e avant la fin par ``mpirun``.
 
-- Bugfix: les paramètres d'atténuation n'étaient pas correctement
-  sauvegardés dans les fichiers de protection/reprise.
+- Bugfix: les paramètres d'att\'enuation n'\'etaient pas correctement
+  sauvegard\'es dans les fichiers de protection/reprise.
 
-- Les sorties ont été mutualisées par groupe de processeurs, permettant d'avoir
+- Les sorties ont \'et\'e mutualis\'ees par groupe de processeurs, permettant d'avoir
   une sortie par noeud de calcul, plutôt qu'une sortie par processus MPI.
 
-- Bugfix : pour les fluides, les excitations sont pondérées par :math:`\lambda` et plus :math:`\rho`.
+- Bugfix : pour les fluides, les excitations sont pond\'er\'ees par :math:`\lambda` et plus :math:`\rho`.
 
-- Fluide : on assure la continuité de :math:`\rho{}\phi` et non plus :math:`\phi` seul.
+- Fluide : on assure la continuit\'e de :math:`\rho{}\phi` et non plus :math:`\phi` seul.
 
-- Mailleur: on peut mailler un milieu stratifié simple.
+- Mailleur: on peut mailler un milieu stratifi\'e simple.
 
-- SEM2D : mutualisation de code, utilisation du nouveau format de fichier d'entrée commun avec SEM3D.
+- SEM2D : mutualisation de code, utilisation du nouveau format de fichier d'entr\'ee commun avec SEM3D.
 
-- Nouveaux champs en sortie des snapshots : pression et accélération.
+- Nouveaux champs en sortie des snapshots : pression et acc\'el\'eration.
 
 - Optimisation : concerne le calcul des forces solides sans Acoef.
 
-  Le calcul des dérivées spatiales a maintenant des cas particuliers
-  pour ngll=5 et 7. Au delà de 10, l'ancienne méthode avec DGEMM
-  optimisée (MKL) devient plus intéressante.
+  Le calcul des d\'eriv\'ees spatiales a maintenant des cas particuliers
+  pour ngll=5 et 7. Au delà de 10, l'ancienne m\'ethode avec DGEMM
+  optimis\'ee (MKL) devient plus int\'eressante.
 
-- Correction d'une fuite mémoire (à l'initialisation) dans l'allocation des capteurs.
+- Correction d'une fuite m\'emoire (à l'initialisation) dans l'allocation des capteurs.
 
 Version 2013.04
 ---------------
 
-Cette version résulte de l'intégration dans :program:`RegSEM.U` de :
+Cette version r\'esulte de l'int\'egration dans :program:`RegSEM.U` de :
 
-- des modifications apportées par la version interne CEA,
+- des modifications apport\'ees par la version interne CEA,
 
-- des éléments fluides développés dans une autre version issue de :program:`RegSEM.U`,
+- des \'el\'ements fluides d\'evelopp\'es dans une autre version issue de :program:`RegSEM.U`,
 
-- de nouveaux développements destinés à simplifier l'utilisation et la
+- de nouveaux d\'eveloppements destin\'es à simplifier l'utilisation et la
   maintenance du code.
 
 
-Les nouveautés
-~~~~~~~~~~~~~~
+Les nouveaut\'es
+~~~~~~~~~~~~~~~~
 
-On liste ici les nouvelles fonctionnalités par rapport à :program:`RegSEM.U`.
+On liste ici les nouvelles fonctionnalit\'es par rapport à :program:`RegSEM.U`.
 
-Fonctionnalités du code :
+Fonctionnalit\'es du code :
 
-- (:program:`SEM3D`) Introduction d'éléments de type fluide, avec couplage fluide-solide.
+- (:program:`SEM3D`) Introduction d'\'el\'ements de type fluide, avec couplage fluide-solide.
 
-- Introduction d'un mécanisme d'amortissement sismique. On spécifie :math:`Q_\kappa`
-  et :math:`Q_\mu` dans le fichier matériau. La bande de fréquence et le
-  paramétrage du filtre sont déterminés par le fichier de configuration.
+- Introduction d'un m\'ecanisme d'amortissement sismique. On sp\'ecifie :math:`Q_\kappa`
+  et :math:`Q_\mu` dans le fichier mat\'eriau. La bande de fr\'equence et le
+  param\'etrage du filtre sont d\'etermin\'es par le fichier de configuration.
 
 - Nouvelles formes d'onde pour les sources (Benchmark E2VP, Benchmark
   SPICE, sinus).
 
-- Une variante des PML (MPML) avec son paramètre associé a été
-  introduite. Ceci afin de régler des problèmes d'instabilités
-  constatés sur certains cas.
+- Une variante des PML (MPML) avec son paramètre associ\'e a \'et\'e
+  introduite. Ceci afin de r\'egler des problèmes d'instabilit\'es
+  constat\'es sur certains cas.
 
 - Un mode couplage optionnel avec un code externe.
 
 - On peut maintenant faire des sorties snapshots partielles. Le fichier
-  ``input.spec`` permet de décrire simplement une sélection de mailles
+  ``input.spec`` permet de d\'ecrire simplement une s\'election de mailles
   à inclure dans les sorties.
 
-Entrées/sorties :
+Entr\'ees/sorties :
 
 - (MESH) Lecture des maillages au format unv.
 
-- (:program:`SEM3D`, :program:`SEM2D`) Un nouveau format de fichier d'entrée (input.spec) :
+- (:program:`SEM3D`, :program:`SEM2D`) Un nouveau format de fichier d'entr\'ee (input.spec) :
 
-  L'ancien format était très confus : une liste de valeurs lues de
+  L'ancien format \'etait très confus : une liste de valeurs lues de
   manière aveugle par les codes. Chaque code lisait ses paramètres
-  dans un ordre pré-établi. Il était impossible de réutiliser un
+  dans un ordre pr\'e-\'etabli. Il \'etait impossible de r\'eutiliser un
   fichier de config d'une version à l'autre.
 
-  Désormais les paramètres sont identifiés par des mots-clefs. Ainsi
-  un paramètre inconnu est soit ignoré soit génère une erreur.
+  D\'esormais les paramètres sont identifi\'es par des mots-clefs. Ainsi
+  un paramètre inconnu est soit ignor\'e soit g\'enère une erreur.
 
-  Les sources sont décrites dans ce format.
+  Les sources sont d\'ecrites dans ce format.
 
 - Les snapshots sont au format :program:`HDF5` :
 
-  Le code génère en plus des fichiers :program:`HDF5`, un fichier XML (format
+  Le code g\'enère en plus des fichiers :program:`HDF5`, un fichier XML (format
   XDMF) qui permet d'ouvrir directement les sorties dans :program:`Paraview` ou
   :program:`Ensight` (v10).
 
-- Les maillages en entrée sont également au format :program:`HDF5` :
+- Les maillages en entr\'ee sont \'egalement au format :program:`HDF5` :
 
-  Des problèmes de numérotation apparaissaient avec des gros maillages
+  Des problèmes de num\'erotation apparaissaient avec des gros maillages
   (utilisation du format ``I6`` pour les entiers). De plus, chacune des
   versions utilisait une variante subtile du même format texte (une
-  ligne d'espacement pour l'un, un champ supplémentaire pour une
+  ligne d'espacement pour l'un, un champ suppl\'ementaire pour une
   autre...).
 
   Les identifiants sont maintenant des entiers 32 bits permettant de
-  décrire 2 milliards de noeuds uniques, et le format utilise par
-  défaut la compression gzip.
+  d\'ecrire 2 milliards de noeuds uniques, et le format utilise par
+  d\'efaut la compression gzip.
 
 - Nouveau format pour le fichier des capteurs/traces :
 
-  On a conservé le format de la version CEA, plus général. Dans une
+  On a conserv\'e le format de la version CEA, plus g\'en\'eral. Dans une
   prochaine version ce fichier migrera vers un format semblable à
   celui de ``input.spec``.
 
-- Le format des backups est désormais :program:`HDF5` (protection/reprise).
+- Le format des backups est d\'esormais :program:`HDF5` (protection/reprise).
 
-  Ce développement a été effectué pour faire passer un cas HPC. Le
-  temps de création d'un backup pour ce cas est passé de 2H à 5min.
+  Ce d\'eveloppement a \'et\'e effectu\'e pour faire passer un cas HPC. Le
+  temps de cr\'eation d'un backup pour ce cas est pass\'e de 2H à 5min.
 
 Optimisations :
 
 - Optimisation des communications :
 
-  L'algorithme d'échange inter-processeur a été entièrement revu pour
+  L'algorithme d'\'echange inter-processeur a \'et\'e entièrement revu pour
   utiliser des communications asynchrones. Il n'y a plus de risque
   d'interblocage occasionnel et les performances sont accrues.
 
-- Optimisation de la consommation mémoire :
+- Optimisation de la consommation m\'emoire :
 
-  Les mailles non-PML consommaient inutilement de la mémoire en
-  stockant des pointeurs (non-alloués) vers des tableaux concernant
+  Les mailles non-PML consommaient inutilement de la m\'emoire en
+  stockant des pointeurs (non-allou\'es) vers des tableaux concernant
   uniquement les mailles PML.
 
-  Une structure spécifique PML a été introduite. Celle-ci n'est
-  allouée qu'au besoin uniquement pour les éléments contenant des PML.
-  La mémoire utilisée est réduite à l'espace d'un seul pointeur par
-  élément au lieu d'une dizaine.
+  Une structure sp\'ecifique PML a \'et\'e introduite. Celle-ci n'est
+  allou\'ee qu'au besoin uniquement pour les \'el\'ements contenant des PML.
+  La m\'emoire utilis\'ee est r\'eduite à l'espace d'un seul pointeur par
+  \'el\'ement au lieu d'une dizaine.
 
 - L'utilisation de la librairie :program:`HDF5` permet d'optimiser grandement les
-  Entrées/Sorties pour les gros cas de calcul.
+  Entr\'ees/Sorties pour les gros cas de calcul.
 
 
 Autres :
 
-- Améliorations du mailleur intégré :
+- Am\'eliorations du mailleur int\'egr\'e :
 
   On utilise :program:`Metis` 5.x comme partitionneur. Ceci permet d'utiliser une
   topologie connectant toutes les mailles adjacentes (ayant au moins
-  un vertex commun) contrairement à la version précédente qui ne
-  considérait que les faces.
+  un vertex commun) contrairement à la version pr\'ec\'edente qui ne
+  consid\'erait que les faces.
 
-  Le mailleur génère ses maillages au format :program:`HDF5` attendu par SEM.
+  Le mailleur g\'enère ses maillages au format :program:`HDF5` attendu par SEM.
 
-  De nombreuses optimisations et restructurations du code ont été
-  effectuées accélérant le traitement.
+  De nombreuses optimisations et restructurations du code ont \'et\'e
+  effectu\'ees acc\'el\'erant le traitement.
 
-- Introduction d'un répertoire de cas tests de non-régression et de
+- Introduction d'un r\'epertoire de cas tests de non-r\'egression et de
   benchmarks.
 
   Des cas d'exemples d'utilisation de :program:`SEM3D` se trouvent dans ``SEM3D/TESTS``.
 
 - Compilation des sources avec :program:`CMake` :
 
-  :program:`CMake` est un outil (comme autotools) permettant de générer des Makefiles.
+  :program:`CMake` est un outil (comme autotools) permettant de g\'en\'erer des Makefiles.
   (voir :ref:`installation` ).
 
 - Correction des FPML.
 
-- (:program:`SEM3D`) : le code a été factorisé (suppression des duplications,
-  réorganisations, simplifications) en plusieurs endroits.
+- (:program:`SEM3D`) : le code a \'et\'e factoris\'e (suppression des duplications,
+  r\'eorganisations, simplifications) en plusieurs endroits.
 

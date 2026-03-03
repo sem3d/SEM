@@ -23,7 +23,7 @@ source: http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format-version-1_002e0
    Une deuxième possibité consister à sauvegader via le menu-déroulante dans `Gmesh` 
    (cf figure ci-dessous).
     
-       .. _fig-mesh-msh:
+       .. _fig-mesh-msh1:
          
        .. figure:: ../figures/save_msh.png
           :scale: 50
@@ -67,74 +67,74 @@ source: http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format-version-1_002e0
    
    **Dataset \$Nodes** ::
      
-   Il s'agit du deuxième bloc par ordre d'apparition dans le fichier donnant des information sur les noeuds du maillage. Il fournit 
-   comme informations essentielles le nombre de noeuds et la liste des coordonnées de ces derniers. ::
-     
-     $Nodes
-      number-of-nodes
-      node-num x y z
-      ...
-     $EndNodes  
-   
-   `number-of-nodes`: indique le nombre de noeuds générés pour faire le maillage.
-   
-   `node-num`       : numérotation global des noeuds
-   
-   `x y z`          : coordonnées globales x, y, z de chaque noeud
-   
-   Ci-dessous un example ::
-   
-     $Nodes
-      7
-      1 -1 -1 0
-      2 1 -1 0
-      3 1 1 0
-      4 -1 1 0
-      5 -1 -1 1
-      6 1 -1 1
-      7 1 1 1
-     $EndNodes
+    Il s'agit du deuxième bloc par ordre d'apparition dans le fichier donnant des information sur les noeuds du maillage. Il fournit 
+    comme informations essentielles le nombre de noeuds et la liste des coordonnées de ces derniers. ::
+      
+      $Nodes
+        number-of-nodes
+        node-num x y z
+        ...
+      $EndNodes  
+    
+    `number-of-nodes`: indique le nombre de noeuds générés pour faire le maillage.
+    
+    `node-num`       : numérotation global des noeuds
+    
+    `x y z`          : coordonnées globales x, y, z de chaque noeud
+    
+    Ci-dessous un example ::
+    
+      $Nodes
+        7
+        1 -1 -1 0
+        2 1 -1 0
+        3 1 1 0
+        4 -1 1 0
+        5 -1 -1 1
+        6 1 -1 1
+        7 1 1 1
+      $EndNodes
    
    **Dataset \$Elements** ::
      
-   Il s'agit du troisième bloc dans le fichier `.msh` qui définit les différents types d'éléments utilser
-   et les différents groupes phyiques auquel ils appartiennent. Ce bloc est organiser de la façon suivante : ::
-   
-     $Elements
-       number-of-element
-       elm-num elmt-type number-of-tags list-tags list-of-nodes
-       ....
-   
-     $EndElements
-   
-   `number-of-element`: indique le nombre d'éléments présents dans présent dans le maillage
-   
-   `elm-num`          : le numéros global attribué à un élément fini
-   
-   `elmt-type`        : indique le type de l'élément finis (géormétrie de la maille) `elm-num`
-
-                       - `elmt-type` = 3 pour les éléments finis quadrangle à 4 noeuds
-
-                       - `elmt-type` = 5 pour les éléments finis hexaédrique à 6 faces
-   
-   `number-of-tags`   : indique le nombre de paramètres associés à l'élément
-   
-   `list-tags`        : indiques les paramères associés à l'éléments et est de taille `number-of-tags`
-   
-   `list-of-nodes`    : donne la liste ordonnée des références des noeuds constituant l'élément.
-   
-   Ci-dessous un example de ce bloc : ::
-   
+    Il s'agit du troisième bloc dans le fichier `.msh` qui définit les différents types d'éléments utilser
+    et les différents groupes phyiques auquel ils appartiennent. Ce bloc est organiser de la façon suivante : ::
+    
       $Elements
-      343
-      1 5 2 1 1 24 40 5 1 41 57 25 9
-      2 5 2 1 1 23 39 40 24 42 58 57 41
-      ....
-   
-      18 5 2 1 1 51 67 66 50 55 71 70 54
-      ...
-      ...
+        number-of-element
+        elm-num elmt-type number-of-tags list-tags list-of-nodes
+        ....
+    
       $EndElements
+    
+    `number-of-element`: indique le nombre d'éléments présents dans présent dans le maillage
+    
+    `elm-num`          : le numéros global attribué à un élément fini
+    
+    `elmt-type`        : indique le type de l'élément finis (géormétrie de la maille) `elm-num`
+
+                        - `elmt-type` = 3 pour les éléments finis quadrangle à 4 noeuds
+
+                        - `elmt-type` = 5 pour les éléments finis hexaédrique à 6 faces
+    
+    `number-of-tags`   : indique le nombre de paramètres associés à l'élément
+    
+    `list-tags`        : indiques les paramères associés à l'éléments et est de taille `number-of-tags`
+    
+    `list-of-nodes`    : donne la liste ordonnée des références des noeuds constituant l'élément.
+    
+    Ci-dessous un example de ce bloc : ::
+    
+        $Elements
+        343
+        1 5 2 1 1 24 40 5 1 41 57 25 9
+        2 5 2 1 1 23 39 40 24 42 58 57 41
+        ....
+    
+        18 5 2 1 1 51 67 66 50 55 71 70 54
+        ...
+        ...
+        $EndElements
    
    **Example de maillage au format msh** ::
    

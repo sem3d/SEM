@@ -16,7 +16,8 @@ Documentation SEM IPG-CEA
    reference.rst
    developpement.rst
    limitations_et_bugs.rst
-
+   code_sem.rst
+   topography.rst
 
 ..  ==================
 ..  Indices and tables

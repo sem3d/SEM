@@ -635,6 +635,7 @@ les contraintes applicables sont des contraintes de direction sans cisaillement.
                                                          0         & \sigma_{22} &     0 \\
                                                          0         &    0        &  \sigma_{33}
                                     \end{bmatrix}
+
 tel que :
 
 .. math::
