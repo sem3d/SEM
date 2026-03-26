@@ -199,15 +199,25 @@ subroutine PROCNAME(dom,ngllvar,bnum,Fox,Foy,Foz,Depla)
                 sxz = xmu*dEps_alpha(4)
                 syz = xmu*dEps_alpha(5)
                 trial       =   (/sxx,syy,szz,sxy,sxz,syz/)
-                call check_plasticity(trial, start, center,radius, &
-                    syld,st_epl,alpha_epl)
+                !call check_plasticity(trial, start, center,radius, &
+                !    syld,st_epl,alpha_epl)
+                !if (st_epl) then
+                !    dEps_alpha=(1.0d0-alpha_epl)*dEps_alpha
+                !    call plastic_corrector(dEps_alpha, trial, center, syld, &
+                !            radius, biso, rinf, ckin, kkin, xmu, xla, dEpsP)
+                !end if
+                ! For reference, published back-analyses of embankments and 
+                ! tunnels in soft clay (Boom Clay, London Clay, Bangkok clay)
+                ! typically fall in:
+                ! eta = 5E-4
+                ! vp_exp = 5
+                eta = 5E-4
+                vp_exp = 5
 
-                if (st_epl) then
+                call check_viscoplasticity(dEps_alpha, stress, center, radius, &
+                    dEpsP, syld, eta, vp_exp, biso, Rinf, Ckin, kkin, lambda, mu, &
+                    dt, dEpsP)
 
-                    dEps_alpha=(1.0d0-alpha_epl)*dEps_alpha
-                    call plastic_corrector(dEps_alpha, trial, center, syld, &
-                            radius, biso, rinf, ckin, kkin, xmu, xla, dEpsP)
-                end if
                 sxx = trial(0)
                 syy = trial(1)
                 szz = trial(2)

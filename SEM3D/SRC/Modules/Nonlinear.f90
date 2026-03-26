@@ -29,7 +29,7 @@ contains
     subroutine update_stress(stress0,stress1,dincrement)
         implicit none
         ! intent IN
-        real(fpp), dimension(0:5), intent(in)    :: stress0,dincrement
+        real(fpp), dimension(0:5), intent(in)     :: stress0,dincrement
         ! intent INOUT
         real(fpp), dimension(0:5), intent(inout) :: stress1
         !
@@ -48,12 +48,12 @@ contains
     subroutine update_stress_critical(stress0,stress1,dincrement,lambda,mu)
         implicit none
         ! intent IN
-        real(fpp),                 intent(in)    :: lambda,mu
-        real(fpp), dimension(0:5), intent(in)    :: stress0,dincrement
+        real(fpp),                      intent(in)     :: lambda,mu
+        real(fpp), dimension(0:5), intent(in)     :: stress0,dincrement
         ! intent INOUT
         real(fpp), dimension(0:5), intent(inout) :: stress1
         !
-        real(fpp), dimension(0:5,0:5)            :: DEL
+        real(fpp), dimension(0:5,0:5)                :: DEL
         !
         ! dincrement = strain increment
         stress1 = zero
@@ -70,7 +70,7 @@ contains
 
     subroutine stiff_matrix(lambda,mu,DEL)
         ! intent IN
-        real(fpp),                     intent(in)  :: lambda,mu
+        real(fpp),                            intent(in)  :: lambda,mu
         ! intent OUT
         real(fpp), dimension(0:5,0:5), intent(out) :: DEL
 
@@ -118,20 +118,20 @@ contains
 
     subroutine mises_yld_locus(stress,center,radius,syld,FM,gradF)
         ! intent IN
-        real(fpp),                 intent(in)  :: radius,syld
+        real(fpp),                      intent(in)  :: radius,syld
         real(fpp), dimension(0:5), intent(in)  :: stress,center
         ! intent OUT
-        real(fpp),                 intent(out) :: FM
+        real(fpp),                      intent(out) :: FM
         real(fpp), dimension(0:5), intent(out) :: gradF
         !
-        real(fpp), dimension(0:5)              :: dev
-        real(fpp)                              :: tau_eq
+        real(fpp), dimension(0:5)                  :: dev
+        real(fpp)                                        :: tau_eq
         ! COMPUTE STRESS COMPONENTS
         call tensor_deviator(stress,dev)
         ! COMPUTE MISES FUNCTION
         call tau_mises(dev-center,tau_eq)
         ! COMPUTE MISES FUNCTION GRADIENT
-        FM    = tau_eq - syld - radius
+        FM     = tau_eq - syld - radius
         gradF = three*half*Avector*(dev-center)/tau_eq
         !
         return
@@ -146,10 +146,10 @@ contains
         ! intent IN
         real(fpp), dimension(0:5), intent(in) :: dev
         ! intent OUT
-        real(fpp),                 intent(out):: J2M
+        real(fpp),                      intent(out):: J2M
         !
-        ! real(fpp), dimension(0:5)             :: temp
-        ! real(fpp)                             :: J2M2
+        ! real(fpp), dimension(0:5)                 :: temp
+        ! real(fpp)                                      :: J2M2
         !
         ! temp = three*half*Avector*dev
         ! J2M2 = dot_product(dev,temp)
@@ -167,17 +167,17 @@ contains
 
     subroutine check_plasticity(dtrial,stress0,center,radius,syld,st_epl,alpha_epl)
         ! intent IN
-        real(fpp),                 intent(in)    :: radius,syld
-        real(fpp), dimension(0:5), intent(in)    :: center,stress0
+        real(fpp),                      intent(in)     :: radius,syld
+        real(fpp), dimension(0:5), intent(in)     :: center,stress0
         ! intent INOUT
         real(fpp), dimension(0:5), intent(inout) :: dtrial
         ! intent OUT
-        real(fpp),                 intent(out)   :: alpha_epl
-        logical,              intent(out)   :: st_epl
+        real(fpp),                      intent(out)    :: alpha_epl
+        logical,                  intent(out)    :: st_epl
         !
-        logical                             :: flagxit
-        real(fpp)                                :: FS,FT,checkload
-        real(fpp), dimension(0:5)                :: gradFS,gradFT,stress1
+        logical                                      :: flagxit
+        real(fpp)                                          :: FS,FT,checkload
+        real(fpp), dimension(0:5)                     :: gradFS,gradFT,stress1
 
         !
         ! PREDICTION STRESS
@@ -229,6 +229,109 @@ contains
     end subroutine check_plasticity
 
     !****************************************************************************
+    ! CHECK VISCOPLASTICITY (PERZYNA OVERSTRESS MODEL)
+    !
+    ! Instead of enforcing the consistency condition f = 0, the viscoplastic
+    ! strain increment is computed directly as:
+    !
+    !    Δε_vp = Δt · φ(F) · ∂g/∂σ
+    !
+    ! where the Perzyna kernel is:
+    !
+    !    φ(F) = (1/η) · < F / σ_y >^N
+    !
+    ! with <x> = max(0, x) (Macaulay bracket).
+    ! For N = 1 this reduces to the linear Perzyna model.
+    ! When F ≤ 0 the bracket vanishes and Δε_vp = 0 (elastic step),
+    ! so no explicit yield-surface check is required.
+    !
+    ! The stress is then updated elastically from the total strain minus the
+    ! viscoplastic part, and hardening variables are incremented in the same
+    ! way as in ep_integration.
+    !
+    ! Arguments
+    ! ---------
+    !    dEps          : total strain increment (in)
+    !    stress        : stress at start of step, updated on exit (inout)
+    !    center        : back-stress tensor (inout)
+    !    radius        : isotropic hardening variable (inout)
+    !    pstrain      : accumulated plastic strain tensor (inout)
+    !    syld          : initial yield stress
+    !    eta            : viscosity parameter  (> 0)
+    !    vp_exp        : Perzyna exponent N    (>= 1)
+    !    biso,Rinf    : isotropic hardening parameters
+    !    Ckin,kkin    : kinematic hardening parameters
+    !    lambda,mu    : elastic Lamé constants
+    !    dt             : time-step size
+    !    dEps_vp      : viscoplastic strain increment (out)
+    !****************************************************************************
+
+    subroutine check_viscoplasticity(dEps, stress, center, radius, &
+        pstrain, syld, eta, vp_exp, biso, Rinf, Ckin, kkin, lambda, &
+        mu, dt)
+
+        implicit none
+
+        ! ---- intent IN ---------------------------------------------------------
+        real(fpp),                      intent(in)  :: syld, eta, vp_exp
+        real(fpp),                      intent(in)  :: biso, Rinf, Ckin, kkin
+        real(fpp),                      intent(in)  :: lambda, mu, dt
+        real(fpp), dimension(0:5), intent(in)       :: dEps
+
+        ! ---- intent INOUT ------------------------------------------------------
+        real(fpp), dimension(0:5), intent(inout)    :: stress, center, pstrain
+        real(fpp), intent(inout)                    :: radius
+
+        ! ---- local -------------------------------------------------------------
+        real(fpp), dimension(0:5)     :: dEps_vp
+        real(fpp), dimension(0:5,0:5) :: DEL
+        real(fpp), dimension(0:5)     :: gradF, dstress, dcenter
+        real(fpp)                     :: FM, phi_F, dradius
+        real(fpp)                     :: overstress, hard
+
+        ! ------------------------------------------------------------------ (1)
+        ! Evaluate the yield function F at the current stress state.
+        ! gradF = ∂f/∂σ = ∂g/∂σ  (associated flow rule, Mises surface)
+        ! ------------------------------------------------------------------ (1)
+        call mises_yld_locus(stress, center, radius, syld, FM, gradF)
+
+        ! ------------------------------------------------------------------ (2)
+        ! Perzyna kernel  φ(F) = (1/η) · < F/σ_y >^N
+        ! Macaulay bracket ensures φ = 0 whenever F ≤ 0.
+        ! ------------------------------------------------------------------ (2)
+        overstress = max(zero, FM / syld)             ! <F/σ_y>  (dimensionless)
+        phi_F        = (one / eta) * overstress**vp_exp
+
+        ! ------------------------------------------------------------------ (3)
+        ! Viscoplastic strain increment  Δε_vp = Δt · φ(F) · ∂g/∂σ
+        ! ------------------------------------------------------------------ (3)
+        dEps_vp(0:5) = dt * phi_F * gradF(0:5)
+
+        ! ------------------------------------------------------------------ (4)
+        ! Elastic stress update with the visco-plastic part removed:
+        !    Δσ = DEL : (Δε − Δε_vp)
+        ! ------------------------------------------------------------------ (4)
+        call stiff_matrix(lambda, mu, DEL)
+        dstress(0:5) = matmul(DEL, dEps(0:5) - dEps_vp(0:5))
+        stress(0:5)  = stress(0:5) + dstress(0:5)
+
+        ! ------------------------------------------------------------------ (5)
+        ! Hardening increments (same evolution laws as ep_integration).
+        ! The scalar multiplier here is  Δt · φ(F)  instead of dPlast.
+        ! ------------------------------------------------------------------ (5)
+        if (phi_F > zero) then
+            call hardening_increments(stress, radius, center, syld, &
+                biso, Rinf, Ckin, kkin, dradius, dcenter, pstrain)
+            radius          = radius       + dt * phi_F * dradius
+            center(0:5)     = center(0:5)  + dt * phi_F * dcenter(0:5)
+            pstrain(0:5)    = pstrain(0:5) + dEps_vp(0:5)
+        end if
+
+        return
+
+    end subroutine check_viscoplasticity
+
+    !****************************************************************************
     ! CORRECT STRESS STATE
     !****************************************************************************
 
@@ -237,31 +340,31 @@ contains
 
         implicit none
         real(fpp), dimension(0:5), intent(inout) :: dEps_alpha,stress,center,pstrain
-        real(fpp),                 intent(inout) :: radius
-        real(fpp),                 intent(in)    :: syld,biso,Rinf,Ckin,kkin,mu,lambda
-        real(fpp), dimension(0:5,0:5)            :: DEL
-        real(fpp)                                :: Ttot,deltaTk,qq,R1,dR1,dR2
-        real(fpp)                                :: err0,err1,err2,err3
-        real(fpp)                                :: FM,hard1,hard2,deltaTmin
-        real(fpp)                                :: Resk
-        logical                             :: flag_fail
-        real(fpp), dimension(0:5)                :: gradFM,S1,X1,Epl1
-        real(fpp), dimension(0:5)                :: dS1,dS2,dX1,dX2,dEpl1,dEpl2
-        integer                             :: counter
+        real(fpp),                      intent(inout) :: radius
+        real(fpp),                      intent(in)     :: syld,biso,Rinf,Ckin,kkin,mu,lambda
+        real(fpp), dimension(0:5,0:5)                :: DEL
+        real(fpp)                                          :: Ttot,deltaTk,qq,R1,dR1,dR2
+        real(fpp)                                          :: err0,err1,err2,err3
+        real(fpp)                                          :: FM,hard1,hard2,deltaTmin
+        real(fpp)                                          :: Resk
+        logical                                      :: flag_fail
+        real(fpp), dimension(0:5)                     :: gradFM,S1,X1,Epl1
+        real(fpp), dimension(0:5)                     :: dS1,dS2,dX1,dX2,dEpl1,dEpl2
+        integer                                      :: counter
         call stiff_matrix(lambda,mu,DEL)
         deltaTk = one
-        Ttot    = zero
+        Ttot     = zero
         deltaTmin = 0.001d0 ! 1e-4
         flag_fail = .false.
         counter = 1
         do while ((Ttot.lt.one).and.counter.le.10)
-            Resk     = zero
+            Resk      = zero
             dS1(0:5) = zero
             dX1(0:5) = zero
             dS2(0:5) = zero
             dX2(0:5) = zero
-            dR1      = zero
-            dR2      = zero
+            dR1        = zero
+            dR2        = zero
             dEpl1(0:5) = zero
             dEpl2(0:5) = zero
             Epl1(0:5)  = zero
@@ -301,7 +404,7 @@ contains
                 call mises_yld_locus (stress, center,radius,syld,FM,gradFM)
                 if (FM.gt.FTOL) then
                     call drift_corr(stress,center,radius,syld,&
-                            biso,Rinf,Ckin,kkin,lambda,mu,pstrain)
+                        biso,Rinf,Ckin,kkin,lambda,mu,pstrain)
                 endif
 
                 qq = min(0.9d0*sqrt(STOL/Resk),1.1d0)
@@ -337,16 +440,16 @@ contains
     subroutine ep_integration(dStrain,Stress,center,radius,syld,mu,lambda,biso,Rinf,&
         Ckin,kkin,dStress,dcenter,dradius,dpstrain,hard,pstrain)
         ! intent IN
-        real(fpp)                , intent(in) :: radius,syld,mu,lambda,biso,Rinf,Ckin,kkin
+        real(fpp)                     , intent(in) :: radius,syld,mu,lambda,biso,Rinf,Ckin,kkin
         real(fpp), dimension(0:5), intent(in) :: dstrain,stress,center,pstrain
         ! intent INOUT
         real(fpp), dimension(0:5), intent(inout):: dstress,dcenter,dpstrain
-        real(fpp),                 intent(inout):: dradius
+        real(fpp),                      intent(inout):: dradius
         ! intent OUT
-        real(fpp),                 intent(out)  :: hard
-        real(fpp), dimension(0:5)             :: gradF
-        real(fpp), dimension(0:5,0:5)         :: DEL
-        real(fpp)                             :: Fmises,dPlast
+        real(fpp),                      intent(out)  :: hard
+        real(fpp), dimension(0:5)                 :: gradF
+        real(fpp), dimension(0:5,0:5)            :: DEL
+        real(fpp)                                      :: Fmises,dPlast
 
         ! PREDICTION
         call mises_yld_locus (Stress,center,radius,syld,Fmises,gradF)
@@ -360,7 +463,7 @@ contains
         call hardening_increments(Stress,radius,center,syld, &
             biso,Rinf,Ckin,kkin,dradius,dcenter,pstrain)
 
-        dradius      = dPlast*dradius
+        dradius        = dPlast*dradius
         dcenter(0:5) = dPlast*dcenter(0:5)
         dpstrain(0:5) = dPlast*gradF(0:5)
         dstress = matmul(DEL,dstrain-dpstrain)
@@ -376,15 +479,15 @@ contains
     subroutine compute_plastic_modulus(dstrain,stress,center,radius,mu,lambda, &
         syld,biso,Rinf,Ckin,kkin,dPlastM,hard,pstrain)
         ! intent IN
-        real(fpp),                 intent(in) :: mu,lambda,syld
-        real(fpp),                 intent(in) :: radius,biso,Rinf,Ckin,kkin
+        real(fpp),                      intent(in) :: mu,lambda,syld
+        real(fpp),                      intent(in) :: radius,biso,Rinf,Ckin,kkin
         real(fpp), dimension(0:5), intent(in) :: dstrain,stress,center,pstrain
         ! intent OUT
-        real(fpp),                 intent(out):: dPlastM,hard
+        real(fpp),                      intent(out):: dPlastM,hard
         !
-        real(fpp)                             :: Ah,FM,PHI,PlastM
-        real(fpp), dimension(0:5)             :: tempv,gradFM
-        real(fpp), dimension(0:5,0:5)         :: DEL
+        real(fpp)                                      :: Ah,FM,PHI,PlastM
+        real(fpp), dimension(0:5)                 :: tempv,gradFM
+        real(fpp), dimension(0:5,0:5)            :: DEL
 
         call stiff_matrix(lambda,mu,DEL)
 
@@ -418,19 +521,19 @@ contains
     !****************************************************************************
 
     subroutine hardening_increments(stress,radius,center,syld, &
-                biso,rinf,ckin,kkin,dradius,dcenter,pstrain)
+        biso,rinf,ckin,kkin,dradius,dcenter,pstrain)
 
         ! INCREMENTS OF INTRINSIC STATIC VARIABLES
         ! intent IN
-        real(fpp),                 intent(in) :: syld,radius
-        real(fpp),                 intent(in) :: biso,rinf,ckin,kkin
+        real(fpp),                      intent(in) :: syld,radius
+        real(fpp),                      intent(in) :: biso,rinf,ckin,kkin
         real(fpp), dimension(0:5), intent(in) :: stress,center,pstrain
         ! intent OUT
-        real(fpp),                 intent(out):: dradius
+        real(fpp),                      intent(out):: dradius
         real(fpp), dimension(0:5), intent(out):: dcenter
         !
-        real(fpp)                             :: FM,PlastM,PHI
-        real(fpp), dimension(0:5)             :: gradFM
+        real(fpp)                                      :: FM,PlastM,PHI
+        real(fpp), dimension(0:5)                 :: gradFM
 
         ! INCREMENT IN ISOTROPIC HARDENING VARIABLES (R)
         dradius = biso*(rinf-radius)
@@ -452,15 +555,15 @@ contains
     subroutine drift_corr(stress,center,radius,syld, &
         biso,Rinf,Ckin,kkin,lambda,mu,pstrain)
         ! intent IN
-        real(fpp),                 intent(in)    :: lambda,mu,syld,biso,Rinf,Ckin,kkin
+        real(fpp),                      intent(in)     :: lambda,mu,syld,biso,Rinf,Ckin,kkin
         ! intent INOUT
         real(fpp), dimension(0:5), intent(inout) :: stress,center,pstrain
-        real(fpp),                 intent(inout) :: radius
-        real(fpp)                                :: F0,F1,beta,hard,radiust,PlastM,PHI
-        real(fpp), dimension(0:5)                :: gradF0,gradF1,dstress,stresst,centert,tempv
-        real(fpp), dimension(0:5,0:5)            :: DEL
-        integer                             :: counter
-        real(fpp), parameter                     :: FTOL_DRIFT =   0.000001D0
+        real(fpp),                      intent(inout) :: radius
+        real(fpp)                                          :: F0,F1,beta,hard,radiust,PlastM,PHI
+        real(fpp), dimension(0:5)                     :: gradF0,gradF1,dstress,stresst,centert,tempv
+        real(fpp), dimension(0:5,0:5)                :: DEL
+        integer                                      :: counter
+        real(fpp), parameter                            :: FTOL_DRIFT =    0.000001D0
         ! INITIAL PLASTIC CONDITION
         call mises_yld_locus(stress,center,radius,syld,F0,gradF0)
         call stiff_matrix(lambda,mu,DEL)
@@ -490,7 +593,7 @@ contains
             ! CHECK DRIFT
             call mises_yld_locus(stresst,centert,radiust,syld,F1,gradF1)
             if (abs(F1).gt.abs(F0)) then
-                beta   = F0/dot_product(gradF0,gradF0)
+                beta    = F0/dot_product(gradF0,gradF0)
                 dstress = -beta*gradF0
                 call update_stress(stress,stresst,dstress)
                 centert = center
@@ -515,13 +618,13 @@ contains
     end subroutine drift_corr
 
     subroutine gotoFtan(start0,dtrial0,F0,Ftrial,center,radius,s0,alpha)
-        real(fpp), dimension(0:5), intent(in)    :: start0,dtrial0,center
-        real(fpp),                 intent(in)    :: radius,s0
-        real(fpp),                 intent(inout) :: F0,Ftrial
-        real(fpp),                 intent(out)   :: alpha
-        real(fpp), dimension(0:5)                :: start,gradF,dev,dev_temp,temp,dev0
-        real(fpp)                                :: Fstart,err0,err1,beta
-        integer                             :: counter
+        real(fpp), dimension(0:5), intent(in)     :: start0,dtrial0,center
+        real(fpp),                      intent(in)     :: radius,s0
+        real(fpp),                      intent(inout) :: F0,Ftrial
+        real(fpp),                      intent(out)    :: alpha
+        real(fpp), dimension(0:5)                     :: start,gradF,dev,dev_temp,temp,dev0
+        real(fpp)                                          :: Fstart,err0,err1,beta
+        integer                                      :: counter
         call tensor_deviator(start0,dev0)
         alpha=F0/(F0-Ftrial)
         start(0:5)=start0(0:5)
@@ -544,13 +647,13 @@ contains
     end subroutine gotoFtan
 
     subroutine gotoFsec(start0,dtrial0,F0,Ftrial,center,radius,s0,alpha)
-        real(fpp), dimension(0:5), intent(in)    :: start0,dtrial0,center
-        real(fpp),                 intent(in)    :: radius,s0
-        real(fpp),                 intent(inout) :: F0,Ftrial
-        real(fpp),                 intent(out)   :: alpha
-        real(fpp), dimension(0:5)                :: start,gradF,dev,dev_temp,temp,dev0
-        real(fpp)                                :: alphanew,err0,err1,beta
-        integer                             :: counter
+        real(fpp), dimension(0:5), intent(in)     :: start0,dtrial0,center
+        real(fpp),                      intent(in)     :: radius,s0
+        real(fpp),                      intent(inout) :: F0,Ftrial
+        real(fpp),                      intent(out)    :: alpha
+        real(fpp), dimension(0:5)                     :: start,gradF,dev,dev_temp,temp,dev0
+        real(fpp)                                          :: alphanew,err0,err1,beta
+        integer                                      :: counter
         call tensor_deviator(start0,dev0)
         alpha=F0/(F0-Ftrial)
         beta=0d0
@@ -581,14 +684,14 @@ contains
     !****************************************************************************
 
     subroutine gotoFpegasus(start0,dtrial,center,radius,s0,nsub,alpha)
-        real(fpp), dimension(0:5), intent(in)    :: start0,dtrial,center
-        real(fpp),                 intent(in)    :: radius,s0
-        integer,              intent(in)    :: nsub
-        real(fpp),                 intent(out)   :: alpha
-        real(fpp), dimension(0:5)                :: stress0,stress1,stress,gradF
-        real(fpp)                                :: dalpha,alpha0,alpha1,F0,F1,FM,Fsave
-        integer                             :: counter0,counter1
-        logical                             :: flagxit
+        real(fpp), dimension(0:5), intent(in)     :: start0,dtrial,center
+        real(fpp),                      intent(in)     :: radius,s0
+        integer,                  intent(in)     :: nsub
+        real(fpp),                      intent(out)    :: alpha
+        real(fpp), dimension(0:5)                     :: stress0,stress1,stress,gradF
+        real(fpp)                                          :: dalpha,alpha0,alpha1,F0,F1,FM,Fsave
+        integer                                      :: counter0,counter1
+        logical                                      :: flagxit
 
         alpha0  = zero
         alpha1  = one
@@ -632,9 +735,9 @@ contains
             call mises_yld_locus(stress0,center,radius,s0,F0,gradF)
             call mises_yld_locus(stress1,center,radius,s0,F1,gradF)
 
-!            if ((F0.lt.-FTOL).and.(F1.gt.FTOL)) then
-!            
-!            endif
+!                if ((F0.lt.-FTOL).and.(F1.gt.FTOL)) then
+!
+!                endif
         endif
 
         ! ORIGINAL PEGASUS ALGORITHM
@@ -656,9 +759,9 @@ contains
                 alpha0=alpha
             endif
         end do
-!        if (FM.gt.FTOL) then
-!            write(*,*) "WARNING: F>TOL!!!!!!!!!"
-!        endif
+!          if (FM.gt.FTOL) then
+!                write(*,*) "WARNING: F>TOL!!!!!!!!!"
+!          endif
     end subroutine gotoFpegasus
 
 end module nonlinear
