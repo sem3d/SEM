@@ -131,8 +131,9 @@ subroutine SUBPROCNAME2(dom,ngllvar,bnum,Fox,Foy,Foz,Depla)
     real(fpp) :: F1,F2,F3
 #endif
     real(fpp), dimension(0:5) :: start,trial,center,dEps_alpha,dEpsP
-    real(fpp)  :: syld,ckin,kkin,biso,rinf,radius,alpha_epl
-    logical    :: st_epl
+    real(fpp)  :: syld,ckin,kkin,biso,rinf,radius
+    real(fpp), parameter :: perzyna_eta = 1.0d-2
+    real(fpp), parameter :: perzyna_exponent = 4.0d0
 
 #ifdef ANISO
     real(fpp) :: Eyz, Exz, Exy
@@ -256,7 +257,7 @@ subroutine SUBPROCNAME2(dom,ngllvar,bnum,Fox,Foy,Foz,Depla)
 
                 start       =   dom%stress_(0:5,i,j,k,bnum,ee)
                 center      =   dom%center_(0:5,i,j,k,bnum,ee)
-                radius      =   zero !dom%radius_(i,j,k,bnum,ee)
+                radius      =   dom%radius_(i,j,k,bnum,ee)
                 syld        =   dom%props(ee,i,j,k,cSyld,bnum)
                 kkin        =   dom%props(ee,i,j,k,cKKin,bnum)
                 rinf        =   dom%props(ee,i,j,k,cRinf,bnum)
@@ -277,15 +278,11 @@ subroutine SUBPROCNAME2(dom,ngllvar,bnum,Fox,Foy,Foz,Depla)
                 sxy = xmu*dEps_alpha(3)
                 sxz = xmu*dEps_alpha(4)
                 syz = xmu*dEps_alpha(5)
-                trial       =   (/sxx,syy,szz,sxy,sxz,syz/)
-                call check_plasticity(trial, start, center,radius, &
-                    syld,st_epl,alpha_epl)
-
-                if (st_epl) then
-
-                    dEps_alpha=(1.0d0-alpha_epl)*dEps_alpha
-                    call plastic_corrector(dEps_alpha, trial, center, syld, &
-                            radius, biso, rinf, ckin, kkin, xmu, xla, dEpsP)
+                trial = (/sxx,syy,szz,sxy,sxz,syz/) + start
+                if (syld > zero) then
+                    call check_viscoplasticity(dEps_alpha, trial, center, radius, &
+                        dEpsP, syld, perzyna_eta, perzyna_exponent, biso, rinf, &
+                        ckin, kkin, xla, xmu, dom%dt)
                 end if
                 sxx = trial(0)
                 syy = trial(1)
