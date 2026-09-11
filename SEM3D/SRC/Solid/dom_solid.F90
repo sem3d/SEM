@@ -483,9 +483,9 @@ contains
                         endif
                         ! DEVIATORIC PLASTIC STRAIN
                         if (out_variables(OUT_EPS_DEV_PL) == 1) then
-                            ! eps_dev_pl(i,j,k,:)   = zero
+                            eps_dev_pl(i,j,k,:)   = zero
                             eps_dev_pl(i,j,k,:)   = dom%plstrain_(:,i,j,k,bnum,ee)
-                            ! eps_dev_pl(i,j,k,0:2) = eps_dev_pl(i,j,k,0:2)-sum(eps_dev_pl(i,j,k,0:2))*M_1_3
+                            eps_dev_pl(i,j,k,0:2) = eps_dev_pl(i,j,k,0:2)-sum(eps_dev_pl(i,j,k,0:2))*M_1_3
                         endif
                         ! DEVIATORIC STRESS
                         if (out_variables(OUT_STRESS_DEV) == 1) then
@@ -721,18 +721,17 @@ contains
 
         if (nl_flag) then
             if (mat%deftype.eq.MATDEF_NLKP_VS_RHO) then
-                ! Fixed baseline parameters for the Perzyna regression case.
-                dom%props(ee,:,:,:,cSyld,bnum) = 1.8D3
-                dom%props(ee,:,:,:,cCKin,bnum) = 0.8D0*mu
-                dom%props(ee,:,:,:,cKKin,bnum) = 0.9D5
-                dom%props(ee,:,:,:,cRinf,bnum) = 1.8D3
-                dom%props(ee,:,:,:,cBiso,bnum) = 1.0D0
-            else
-                dom%props(ee,:,:,:,cSyld,bnum) = -1.0D0
+                dom%props(ee,:,:,:,cSyld,bnum) = gamma_el*mu*sqrt(3.0d0)
                 dom%props(ee,:,:,:,cCKin,bnum) = mu
-                dom%props(ee,:,:,:,cKKin,bnum) = 0.9D5
-                dom%props(ee,:,:,:,cRinf,bnum) = 5.0D7
-                dom%props(ee,:,:,:,cBiso,bnum) = 1.0D0
+                dom%props(ee,:,:,:,cKKin,bnum) = 1.0d0/(sqrt(3.0d0)*(nlkp-gamma_el))
+                dom%props(ee,:,:,:,cRinf,bnum) = mat%DRinf
+                dom%props(ee,:,:,:,cBiso,bnum) = mat%DBiso
+            else
+                dom%props(ee,:,:,:,cSyld,bnum) = gamma_el*nlkp*sqrt(3.0d0)
+                dom%props(ee,:,:,:,cCKin,bnum) = nlkp
+                dom%props(ee,:,:,:,cKKin,bnum) = 1.0d0/(sqrt(3.0d0)*(nlkp-gamma_el))
+                dom%props(ee,:,:,:,cRinf,bnum) = 0.0D0
+                dom%props(ee,:,:,:,cBiso,bnum) = 0.0D0
             endif
         endif
 

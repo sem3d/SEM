@@ -881,7 +881,7 @@ contains
 
         PlastM = sqrt(two/three*dot_product(pstrain,pstrain))
         PHI  = one+(PSI-one)*exp(-OMEGA*PlastM)
-        hard = Ckin+biso*(Rinf-radius)
+        hard = PHI*Ckin+biso*(Rinf-radius)
         hard = hard-kkin*dot_product(center,gradFM)
 
         dPlastM = zero
@@ -928,7 +928,7 @@ contains
         PlastM = sqrt(two/three*dot_product(pstrain,pstrain))
         PHI  = one+(PSI-one)*exp(-OMEGA*PlastM)
         call mises_yld_locus(stress,center,radius,syld,FM,gradFM)
-        dcenter(0:5) = (two*ckin/three)*A1vector(0:5)*gradFM(0:5)-kkin*center(0:5)
+        dcenter(0:5) = (two*PHI*ckin/three)*A1vector(0:5)*gradFM(0:5)-kkin*center(0:5)
         !
         return
         !
@@ -961,7 +961,7 @@ contains
             PlastM = sqrt(two/three*dot_product(pstrain,pstrain))
             PHI  = one+(PSI-one)*exp(-OMEGA*PlastM)
             hard = biso*(Rinf-radius)
-            hard = hard + Ckin
+            hard = hard + PHI*Ckin
             hard = hard - kkin*dot_product(gradF0,center)
             ! COMPUTE BETA FOR DRIFT CORRECTION
             beta = zero
@@ -973,7 +973,7 @@ contains
             dstress(0:5) = zero
             dstress(0:5) = -beta*tempv
             call update_stress(stress,stresst,dstress)
-            centert = center+beta*((two*Ckin/three)*A1vector*gradF0-center*kkin)
+            centert = center+beta*((two*PHI*Ckin/three)*A1vector*gradF0-center*kkin)
             radiust = radius+beta*(Rinf-radius)*biso
 
             ! CHECK DRIFT
