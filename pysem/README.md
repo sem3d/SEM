@@ -107,3 +107,14 @@ Installing the package registers the following commands:
 | `create-source` | `pysem.sem_stf:main` |
 | `create-xmf` | `pysem.create_xmf_from_mesh:main` |
 | `create-material-input` | `pysem.create_material_input:main` |
+| `compute-pml-length` | `pysem.compute_pml_length` |
+
+The commands are installed into the active environment's `bin/` directory,
+so they can be launched from any working directory after activating that
+environment. For example:
+
+```bash
+source /path/to/pysem_st7/bin/activate
+parse-traces @h
+compute-pml-length @h
+```
