@@ -28,6 +28,8 @@ plugging the dimensional sigma_max directly into Apow.
 """
 # Required modules
 import argparse
+from pathlib import Path
+import warnings
 import numpy as np
 
 # General informations
@@ -51,6 +53,102 @@ def compute_apow(npow, RCdb):
     """
     RC = 10.**(RCdb / 20.)
     return -0.5 * (npow + 1) * np.log(RC)
+
+
+def reflection_db(apow, npow):
+    """Return the normal-incidence PML reflection implied by ``Apow`` in dB."""
+    if npow <= -1:
+        raise ValueError("npow must be greater than -1")
+    if apow < 0:
+        raise ValueError("Apow must be non-negative")
+    return 20.0 * np.log10(np.exp(-2.0 * apow / (npow + 1.0)))
+
+
+def read_material_pmls(filename):
+    """Read material velocities and active PML records from a SEM3D input file."""
+    path = Path(filename)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    content = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+    if not content:
+        raise ValueError(f"{path}: empty material input")
+    try:
+        nmat = int(content[0].split()[0])
+    except (IndexError, ValueError) as exc:
+        raise ValueError(f"{path}: first data line must be the material count") from exc
+    if len(content) < nmat + 1:
+        raise ValueError(f"{path}: declares {nmat} materials but has too few records")
+
+    velocities = []
+    for index, line in enumerate(content[1:nmat + 1]):
+        fields = line.split()
+        if len(fields) < 2:
+            raise ValueError(f"{path}: invalid material record {index}")
+        velocities.append(float(fields[1]))
+
+    pmls = []
+    for line_number, line in enumerate(content[nmat + 1:], start=nmat + 2):
+        fields = line.split()
+        if len(fields) != 9:
+            continue
+        try:
+            order, amplitude = float(fields[0]), float(fields[1])
+            widths = tuple(abs(float(value)) for value in (fields[3], fields[5], fields[7]))
+            material = int(fields[8])
+        except ValueError:
+            continue
+        vp = velocities[material] if 0 <= material < nmat else None
+        if vp is None:
+            warnings.warn(f"{path}:{line_number}: PML material index {material} is invalid")
+        pmls.append({"line": line_number, "npow": order, "apow": amplitude,
+                     "widths": tuple(width for width in widths if width > 0.0),
+                     "material": material, "vp": vp})
+    return pmls
+
+
+def analyze_material_input(filename, apow=None, npow=None, length=None, rcdb=-80.0):
+    """Analyse PML records and optionally compare a proposed global design.
+
+    With no proposed ``apow``, ``npow``, or ``length``, this is intentionally
+    analysis-only.  The input file is never modified.
+    """
+    records = read_material_pmls(filename)
+    proposed = any(value is not None for value in (apow, npow, length))
+    if not records:
+        warnings.warn(f"{filename}: no active PML records found")
+        return []
+    if not proposed:
+        warnings.warn("Analysis only: provide @A, @p, or @L to compare a proposed PML design")
+
+    print(f"PML analysis: {filename} ({len(records)} record(s))")
+    results = []
+    for record in records:
+        order = record["npow"] if npow is None else npow
+        amplitude = record["apow"] if apow is None else apow
+        try:
+            actual_db = reflection_db(record["apow"], record["npow"])
+            design_db = reflection_db(amplitude, order)
+        except ValueError as exc:
+            warnings.warn(f"line {record['line']}: {exc}")
+            continue
+        recommended_a = compute_apow(order, rcdb)
+        widths = record["widths"]
+        width_text = ", ".join(f"{value:g}" for value in widths) if widths else "none"
+        print(f"  line {record['line']}: material={record['material']} Vp={record['vp']} m/s; "
+              f"width(s)=[{width_text}] m; npow={record['npow']:g}; Apow={record['apow']:g}; "
+              f"implied R={actual_db:.1f} dB")
+        if not widths:
+            warnings.warn(f"line {record['line']}: PML has no non-zero width")
+        if proposed:
+            print(f"    proposal: npow={order:g}, Apow={amplitude:g}, R={design_db:.1f} dB; "
+                  f"Apow for target {rcdb:g} dB is {recommended_a:.6g}")
+            if length is not None and any(not np.isclose(width, length) for width in widths):
+                warnings.warn(f"line {record['line']}: configured width(s) [{width_text}] m do not match "
+                              f"proposed Length={length:g} m")
+            if apow is not None and npow is not None and not np.isclose(design_db, rcdb, atol=0.1):
+                warnings.warn(f"line {record['line']}: proposed Apow/npow gives {design_db:.1f} dB, "
+                              f"not the target {rcdb:.1f} dB")
+        results.append({**record, "reflection_db": actual_db, "recommended_apow": recommended_a})
+    return results
 
 
 def compute_qmu(vs, coeff=0.1):
@@ -145,9 +243,14 @@ class pml(object):
             self.Ax = -0.5/self.PML_lengths*(self.p+1)*self.cp*np.log(self.RC)
         print("Ax ({}) = {}".format(self.PML_type,self.Ax))
 
-if __name__=="__main__":
-    
+def main():
     parser = argparse.ArgumentParser(prefix_chars='@')
+    parser.add_argument('@m', '@@material_input', type=str, default=None,
+                        help="analyse this SEM3D material.input (does not modify it)")
+    parser.add_argument('@A', '@@Apow', type=float, default=None,
+                        help="proposed dimensionless material.input Apow")
+    parser.add_argument('@L', '@@Length', type=float, default=None,
+                        help="proposed PML width in metres when analysing material.input")
     parser.add_argument('@@cp',
                         type=float,
                         nargs='+',
@@ -167,10 +270,10 @@ if __name__=="__main__":
                         type=float,
                         default=-80.,
                         help="Reflection Coefficient in db")
-    parser.add_argument('@p',
+    parser.add_argument('@p', '@@npow',
                         type=int,
-                        default=2,
-                        help="Polynomial order")
+                        default=None,
+                        help="proposed PML polynomial order")
     parser.add_argument('@@Ax',
                         type=float,
                         default=None,
@@ -185,5 +288,18 @@ if __name__=="__main__":
                         default="PML",
                         help="PML type [PML|CPML]")
     opt = parser.parse_args().__dict__
-    
-    p = pml(**opt)    
+    if opt["material_input"]:
+        analyze_material_input(opt["material_input"], apow=opt["Apow"],
+                               npow=opt["npow"], length=opt["Length"],
+                               rcdb=opt["RCdb"])
+        return
+
+    opt.pop("material_input")
+    opt["p"] = 2 if opt["npow"] is None else opt.pop("npow")
+    opt["Ax"] = opt["Apow"] if opt["Apow"] is not None else opt["Ax"]
+    opt.pop("Apow")
+    pml(**opt)
+
+
+if __name__=="__main__":
+    main()

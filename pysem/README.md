@@ -118,3 +118,14 @@ source /path/to/pysem_st7/bin/activate
 parse-traces @h
 compute-pml-length @h
 ```
+
+To inspect an existing PML configuration without changing it:
+
+```bash
+compute-pml-length @m material.input
+```
+
+This reports every active PML's implied reflection coefficient and warns about
+invalid material links or zero widths. Supply any one or more of `@A`, `@p`,
+and `@L` to compare a proposed amplitude, polynomial order, or width; use
+`@@RCdb` to set the target reflection.
