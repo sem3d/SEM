@@ -578,7 +578,7 @@ contains
             call h5fclose_f(fid, hdferr)
         endif
 
-        call mpi_gather(outputs%nnodes, 1, MPI_INTEGER, nodes_per_proc, 1, MPI_INTEGER, 0, MPI_COMM_WORLD, ierr)
+        call mpi_gather(outputs%nnodes, 1, MPI_INTEGER, nodes_per_proc, 1, MPI_INTEGER, 0, Tdomain%communicateur, ierr)
         if (rg==0) call write_master_xdmf(Tdomain, nodes_per_proc)
     end subroutine write_snapshot_geom
 

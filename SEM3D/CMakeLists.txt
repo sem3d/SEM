@@ -168,70 +168,81 @@ else(OPT_MPI)
 endif(OPT_MPI)
 
 ### MAIN FILES
-set(SEM3D_SOURCES_F
+set(SEM3D_LIB_SOURCES_F
     ${SEM3D_SOURCES_F}
     ${PRJ}/SRC/Newmark.f90
     ${PRJ}/SRC/deallocate_domain.f90
     ${PRJ}/SRC/allocate_domain.f90
+    ${PRJ}/SRC/carl.F90
     ${PRJ}/SRC/drive_sem.f90
-    ${PRJ}/SRC/main.F90
     )
 
 include_directories(${PRJ}/SRC)
 
-add_executable(sem3d.exe  ${SEM3D_SOURCES_MAIN} )
-target_link_libraries(sem3d.exe ${SEM_EXTRA_LIBS})
-set_target_properties(sem3d.exe PROPERTIES
-  COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
-  Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d)
-install(TARGETS sem3d.exe RUNTIME DESTINATION bin)
-
-set(incflags)
-get_target_property(incdirs sem3d.exe INCLUDE_DIRECTORIES)
-foreach(dir ${incdirs})
+set(incflags "-I${PRJ}/SRC")
+get_directory_property(dir_incdirs INCLUDE_DIRECTORIES)
+foreach(dir ${dir_incdirs})
   list(APPEND incflags "-I${dir}")
 endforeach()
-get_property(incdirs DIRECTORY ${PROJECT_SOURCE_DIR} PROPERTY COMPILE_DEFINITIONS)
-foreach(defs ${incdirs})
+get_directory_property(dir_defs COMPILE_DEFINITIONS)
+foreach(defs ${dir_defs})
   list(APPEND incflags "-D${defs}")
 endforeach()
 
 separate_arguments(CUSTOM_FLAGS UNIX_COMMAND "-DGLLOPTMIN=${OPT_MIN_GLL_OPT} -DGLLOPTMAX=${OPT_MAX_GLL_OPT} -DGLLMAX=${OPT_MAX_GLL}")
 list(APPEND CUSTOM_FLAGS ${incflags})
 
-set(SEM3D_SOURCES )
-
 find_program(CPP_EXECUTABLE cpp)
 
-foreach(src ${SEM3D_SOURCES_F})
-    # Get path relative to source dir
+function(sem3d_preprocess_list in_list out_var)
+  set(res "")
+  foreach(src ${${in_list}})
     file(RELATIVE_PATH rel ${CMAKE_SOURCE_DIR} ${src})
-
-    # Output file in build dir (same structure)
     set(out ${CMAKE_BINARY_DIR}/${rel})
     set(srcdep "${out}.d")
-    
-    # Ensure output directory exists
     get_filename_component(out_dir ${out} DIRECTORY)
     file(MAKE_DIRECTORY ${out_dir})
-
-    ## RUN CPP with -C (allow comments to leave // intact)
     add_custom_command(
         OUTPUT ${out}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${out_dir}
         COMMAND ${CMAKE_COMMAND} -E touch ${srcdep}
         COMMAND ${CPP_EXECUTABLE} -nostdinc -MT ${out} -MD -MF ${srcdep} -C ${CUSTOM_FLAGS} -o ${out} ${src}
-	COMMAND sed -i "s/ *%_NEWLINE_% */\\n/g" ${out}
+        COMMAND sed -i "s/ *%_NEWLINE_% */\\n/g" ${out}
         DEPENDS ${src}
-	DEPFILE ${srcdep}
+        DEPFILE ${srcdep}
         COMMENT "Preprocessing ${rel}"
         VERBATIM
     )
+    list(APPEND res ${out})
+  endforeach()
+  set(${out_var} "${res}" PARENT_SCOPE)
+endfunction()
 
-    list(APPEND SEM3D_SOURCES ${out})
-endforeach()
+set(SEM3D_MAIN_F      ${PRJ}/SRC/main.F90)
+set(SEM3D_MAIN_CARL_F ${PRJ}/SRC/main_carl.F90)
+sem3d_preprocess_list(SEM3D_LIB_SOURCES_F SEM3D_LIB_PRE)
+sem3d_preprocess_list(SEM3D_MAIN_F        SEM3D_MAIN_PRE)
+sem3d_preprocess_list(SEM3D_MAIN_CARL_F   SEM3D_MAIN_CARL_PRE)
 
-target_sources(sem3d.exe PRIVATE "${SEM3D_SOURCES}" "${SEM_COMMON_SRC_C}")
+add_library(sem3d_objs OBJECT ${SEM3D_LIB_PRE} ${SEM_COMMON_SRC_C})
+set_target_properties(sem3d_objs PROPERTIES
+  COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
+  Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d)
+
+add_executable(sem3d.exe $<TARGET_OBJECTS:sem3d_objs> ${SEM3D_MAIN_PRE})
+target_link_libraries(sem3d.exe ${SEM_EXTRA_LIBS})
+set_target_properties(sem3d.exe PROPERTIES
+  COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
+  Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d)
+install(TARGETS sem3d.exe RUNTIME DESTINATION bin)
+
+add_executable(sem3d_carl.exe $<TARGET_OBJECTS:sem3d_objs> ${SEM3D_MAIN_CARL_PRE})
+target_link_libraries(sem3d_carl.exe ${SEM_EXTRA_LIBS})
+set_target_properties(sem3d_carl.exe PROPERTIES
+  COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
+  Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d
+  LINKER_LANGUAGE Fortran)
+install(TARGETS sem3d_carl.exe RUNTIME DESTINATION bin)
 
 # this might be needed since I don't expect cmake to infer CXX from the .ii extension
 #set_property(SOURCE "${output_file}" TARGET_DIRECTORY my_target PROPERTY LANGUAGE CXX)

@@ -440,14 +440,14 @@ contains
 
         !! Blocks until all processes have reached this step
         call MPI_Barrier(Tdomain%communicateur, code)
-        call MPI_Comm_size(MPI_COMM_WORLD, nb_proc,code)
-        call MPI_Comm_Rank(MPI_COMM_WORLD, rg, code)
+        call MPI_Comm_size(Tdomain%communicateur, nb_proc,code)
+        call MPI_Comm_Rank(Tdomain%communicateur, rg, code)
 
         allocate(Received(1:nb_proc), Depla(1:nb_proc))
         Received = 0
         ! On recherchele nombre de surface lu sur chaque proc
 
-        call MPI_ALLGATHER(size(Tdomain%sSurfaces),1,MPI_INTEGER,Received(:),1, MPI_INTEGER,MPI_COMM_WORLD,code)
+        call MPI_ALLGATHER(size(Tdomain%sSurfaces),1,MPI_INTEGER,Received(:),1, MPI_INTEGER,Tdomain%communicateur,code)
 
         if (rg==0) then
             Depla(:)=0
@@ -472,10 +472,10 @@ contains
                     endif
                 enddo
                 ! Récuperation et diffussion de la valeur de find sur tous les proc
-                call MPI_ALLGATHER(find,1,MPI_LOGICAL,Tab_logic,1, MPI_LOGICAL,MPI_COMM_WORLD,code)
+                call MPI_ALLGATHER(find,1,MPI_LOGICAL,Tab_logic,1, MPI_LOGICAL,Tdomain%communicateur,code)
                 ! liste complète des tags retransmise sur le proc 0, surf_tags va contenir toutes les listes
                 ! récupérées sur tous les proc. cette liste peut contenir des doublons
-                call MPI_GATHERV(list_index, size(list_index), MPI_INTEGER, surf_tags, Received, Depla, MPI_INTEGER, 0, MPI_COMM_WORLD, code)
+                call MPI_GATHERV(list_index, size(list_index), MPI_INTEGER, surf_tags, Received, Depla, MPI_INTEGER, 0, Tdomain%communicateur, code)
 
                 if ((rg == 0).and.(count(Tab_logic)==0)) then
                     call Unique_string(surf_tags,surflist_index)

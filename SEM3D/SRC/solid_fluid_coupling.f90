@@ -428,8 +428,8 @@ subroutine FtoS_coupling_sf_sub(ngll_sf, mapS, mapF, btn, &
     !$acc& copyin(mapF,mapS,btn) &
     !$acc& private(idxS,idxF) &
     !$acc& firstprivate(ngll_sf) &
-    !$acc& copyin(VelPhi,VelocS) &
-    !$acc& copyout(VelocS)
+    !$acc& copyin(VelPhi) &
+    !$acc& copy(VelocS)
     do i = 0,ngll_sf-1
         idxS = mapS(i)
         idxF = mapF(i)
@@ -460,7 +460,6 @@ subroutine FtoS_coupling_sfpml_sub(ngll_sf_pml, mapS, mapF, btn, &
     !$acc parallel loop &
     !$acc& async(1) &
     !$acc& copyin(mapF,mapS,btn) &
-    !$acc& copyin(fpml_VelPhi) &
     !$acc& present(fpml_VelPhi, ForcesPML) &
     !$acc& private(idxS,idxF) &
     !$acc& firstprivate(ngll_sf_pml)

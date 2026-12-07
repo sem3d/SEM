@@ -28,6 +28,7 @@ subroutine sem(master_superviseur, communicateur, communicateur_global)
     use semconfig !< pour config C
     use sem_c_bindings
     use stat, only : stat_starttick, stat_stoptick, stat_init, stat_finalize, STAT_START
+    use mcarl, only : carl_active, carl_run
 
     implicit none
 
@@ -93,7 +94,11 @@ subroutine sem(master_superviseur, communicateur, communicateur_global)
     enddo
     call stat_stoptick(STAT_START)
 
-    call TIME_STEPPING(Tdomain,isort,ntime)
+    if (carl_active()) then
+        call carl_run(Tdomain, ntime)
+    else
+        call TIME_STEPPING(Tdomain,isort,ntime)
+    end if
 
  !---------------------------------------------------------------------------------------------!
  !-------------------------------      NORMAL  END OF THE RUN      ----------------------------!

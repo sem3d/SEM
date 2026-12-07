@@ -126,19 +126,19 @@ contains
             call domain_nelems(Tdomain, i, elemCounts(i), ngllCounts(i))
         end do
         statTimes(STAT_FULL) = fullTime
-        call MPI_Comm_Rank (MPI_COMM_WORLD, rank, ierr)
+        call MPI_Comm_Rank (Tdomain%communicateur, rank, ierr)
         if (rank .gt. 0) then
-            call MPI_SEND(elemCounts,DM_MAX,MPI_INTEGER,0,0,MPI_COMM_WORLD,ierr)
-            call MPI_SEND(ngllCounts,DM_MAX,MPI_INTEGER,0,0,MPI_COMM_WORLD,ierr)
-            call MPI_SEND(statTimes,STAT_COUNT,MPI_DOUBLE_PRECISION,0,0,MPI_COMM_WORLD,ierr)
+            call MPI_SEND(elemCounts,DM_MAX,MPI_INTEGER,0,0,Tdomain%communicateur,ierr)
+            call MPI_SEND(ngllCounts,DM_MAX,MPI_INTEGER,0,0,Tdomain%communicateur,ierr)
+            call MPI_SEND(statTimes,STAT_COUNT,MPI_DOUBLE_PRECISION,0,0,Tdomain%communicateur,ierr)
         else
             open (123, file="stat.log", status="replace", action="write")
-            call MPI_Comm_Size (MPI_COMM_WORLD,   sz, ierr)
+            call MPI_Comm_Size (Tdomain%communicateur,   sz, ierr)
             do r = 0, sz-1
                 if (r .gt. 0) then
-                    call MPI_RECV(elemCounts,DM_MAX,MPI_INTEGER,r,0,MPI_COMM_WORLD,status,ierr)
-                    call MPI_RECV(ngllCounts,DM_MAX,MPI_INTEGER,r,0,MPI_COMM_WORLD,status,ierr)
-                    call MPI_RECV(statTimes,STAT_COUNT,MPI_DOUBLE_PRECISION,r,0,MPI_COMM_WORLD,status,ierr)
+                    call MPI_RECV(elemCounts,DM_MAX,MPI_INTEGER,r,0,Tdomain%communicateur,status,ierr)
+                    call MPI_RECV(ngllCounts,DM_MAX,MPI_INTEGER,r,0,Tdomain%communicateur,status,ierr)
+                    call MPI_RECV(statTimes,STAT_COUNT,MPI_DOUBLE_PRECISION,r,0,Tdomain%communicateur,status,ierr)
                 end if
                 do i=1,DM_MAX
                     write(123, '(a12,I6,I8,I8)') OUT_DOM_NAMES(i), r, elemCounts(i), ngllCounts(i)

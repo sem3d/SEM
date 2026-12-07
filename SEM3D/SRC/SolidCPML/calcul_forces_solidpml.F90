@@ -277,6 +277,7 @@ contains
         real(fpp), dimension(0:8) :: cf0, cf1, R2_0n
 
         ! Initialize
+        dt = dom%dt
         k0 = dom%Kappa_0(ee,i,j,k,bnum)
         a0 = dom%Alpha_0(ee,i,j,k,bnum)
         d0 = dom%dxi_k_0(ee,i,j,k,bnum)
@@ -343,7 +344,6 @@ contains
         end select
 
         ! update convolution terms
-        dt = dom%dt
         do r=0,8
             ! This loop relies on the fact that r=DXX or r=L120_DXX coincide for the right equations
             dR = cf0(r)*dom%R2_0(ee,r,i,j,k,bnum)+cf1(r)*DUDV(ee, r)
@@ -531,6 +531,7 @@ contains
         integer :: sel120, sel021, sel012
 
         ! Initialize
+        dt = dom%dt
         k0 = dom%Kappa_0(ee,i,j,k,bnum)
         a0 = dom%Alpha_0(ee,i,j,k,bnum)
         d0 = dom%dxi_k_0(ee,i,j,k,bnum)

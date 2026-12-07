@@ -28,13 +28,27 @@ module sem_mpi
 
 contains
 
+    subroutine acc_init_rank(local_rank)
+#if (defined(_OPENACC) || defined(OPENACC)) && defined(__MPI)
+        use openacc
+#endif
+        integer, intent(in) :: local_rank
+#if (defined(_OPENACC) || defined(OPENACC)) && defined(__MPI)
+        integer(acc_device_kind) :: devtype
+        integer :: ndev, devid
+        devtype = acc_get_device_type()
+        ndev = acc_get_num_devices(devtype)
+        if (ndev > 0) then
+            devid = mod(max(local_rank, 0), ndev)
+            call acc_set_device_num(devid, devtype)
+        end if
+#endif
+    end subroutine acc_init_rank
+
     subroutine acc_init()
-#if defined( _OPENACC) && defined(__MPI)
-        USE openacc
+#if (defined(_OPENACC) || defined(OPENACC)) && defined(__MPI)
         character(len=16) :: local_rank_env
         integer :: status, local_rank
-        ! OpenACC initialisation
-        !$acc init
         ! Use the environment variable set by Slurm, as MPI_Comm_rank cannot be used here
         ! since this routine is used BEFORE the initialisation of MPI
         call get_environment_variable(name="SLURM_LOCALID", value=local_rank_env, status=status)
@@ -43,10 +57,9 @@ contains
         end if
         if (status == 0) then
             read(local_rank_env, *) local_rank
-            ! Define the GPU to use via OpenACC
-            call acc_set_device_num(local_rank, acc_get_device_type())
+            call acc_init_rank(local_rank)
         else
-            print *, "Warning: impossible to determine the local rank of the process"
+            call acc_init_rank(0)
         end if
 #endif
     end subroutine acc_init

@@ -1,7 +1,7 @@
 #ifndef OPTIMS_H
 #define OPTIMS_H
 
-/* COMMON DECLARATIONS OPENACC OPENMP/TARGET */
+! COMMON DECLARATIONS OPENACC OPENMP/TARGET
 
 #if defined(OPENMP)
 
@@ -34,4 +34,4 @@
 
 
 
-#endif // OPTIMS_H
+#endif

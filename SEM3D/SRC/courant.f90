@@ -159,6 +159,41 @@ contains
             stop
         endif
 
+        ! CArl mode: override dt before PML/source init so PML coefficients use coupled dt
+        block
+            logical :: carl_ex
+            integer :: carl_u, carl_ios, carl_p
+            character(len=256) :: carl_line, carl_key, carl_val
+            double precision :: dt_carl
+            inquire(file="carl.input", exist=carl_ex)
+            if (carl_ex) then
+                dt_carl = -1.0d0
+                open(newunit=carl_u, file="carl.input", status="old", action="read")
+                do
+                    read(carl_u, '(a)', iostat=carl_ios) carl_line
+                    if (carl_ios /= 0) exit
+                    carl_p = index(carl_line, "#")
+                    if (carl_p > 0) carl_line = carl_line(1:carl_p-1)
+                    carl_line = adjustl(carl_line)
+                    carl_p = index(carl_line, " ")
+                    if (carl_p <= 1) cycle
+                    carl_key = carl_line(1:carl_p-1)
+                    carl_val = adjustl(carl_line(carl_p:))
+                    if (trim(carl_key) == "dt") then
+                        read(carl_val, *) dt_carl
+                        exit
+                    end if
+                end do
+                close(carl_u)
+                if (dt_carl > 0.0d0) then
+                    if (rg == 0) write(*,'(a,es14.6,a,es14.6,a)') &
+                        "[carl] Compute_Courant override: dt = ", dt_carl, " (Courant dt was ", dt, ")"
+                    Tdomain%TimeD%dtmin = dt_carl
+                    Tdomain%TimeD%ntimeMax = int(Tdomain%TimeD%Duration / dt_carl)
+                end if
+            end if
+        end block
+
         return
     end subroutine Compute_Courant
 end module mCourant

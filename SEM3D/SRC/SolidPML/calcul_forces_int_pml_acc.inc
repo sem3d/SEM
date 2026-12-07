@@ -197,7 +197,7 @@ subroutine PROC_MAIN(ngllvar,nblocks,nglltot,dt,gllw,hprime,Idom, &
     real(fpp) :: xtmp, ytmp, ztmp
 
     !$acc   parallel loop async(1)  &
-    !$acc&  copyout(ForcesPML) &
+    !$acc&  present(ForcesPML) &
     !$acc&  collapse(3)
     do j=0,2
         do i=0,2
@@ -206,7 +206,7 @@ subroutine PROC_MAIN(ngllvar,nblocks,nglltot,dt,gllw,hprime,Idom, &
             end do
         end do
     end do
-    !$acc end parallel
+    !$acc end parallel loop
 
     !$acc parallel loop collapse(5) async(1) &
     !$acc& present(ForcesPML,Stress1,Stress2,Stress3) &
