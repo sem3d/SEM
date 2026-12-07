@@ -99,6 +99,20 @@ module mcarl
     integer, allocatable :: c_pown_flag(:)        ! (c_nprobes) 1 if owned by this rank else 0
     real(real64), allocatable :: c_pbuf(:,:)      ! (6, c_nprobes) GPU->host probe staging
 
+    ! Zero-matrix-storage Bielak DRM (Domain Reduction Method) in FREE only (H_B unchanged)
+    logical :: c_drm_active = .false.
+    character(len=32) :: c_drm_mode = "none"      ! "none" | "plane1d"
+    character(len=1024) :: c_drm_file = ""        ! 10-col table: t ux uy uz vx vy vz ax ay az
+    integer :: c_drm_2d = 0                       ! 0=3D, 1=2D antiplane SH (vy=vz=0), 2=2D P-SV (vx=0)
+    real(real64) :: c_drm_box(5) = (/ -1e30_real64, 1e30_real64, -1e30_real64, 1e30_real64, -1e30_real64 /)
+    real(real64) :: c_drm_zsurf = 0.0_real64, c_drm_vp = 0.0_real64, c_drm_vs = 0.0_real64, c_drm_tshift = 0.0_real64
+    integer :: c_drm_nt = 0, c_ndrm = 0
+    real(real64) :: c_drm_dt_tab = 0.0_real64, c_drm_t0_tab = 0.0_real64
+    real(real64), allocatable :: c_drm_u(:,:), c_drm_v(:,:), c_drm_a(:,:) ! (0:2, c_drm_nt)
+    integer, allocatable :: c_drm_lnum(:)         ! (max(c_ndrm,1)) solid lnum of DRM layer elems
+    integer(int32), allocatable :: c_drm_is_b(:,:,:,:) ! (0:ngll-1,0:ngll-1,0:ngll-1,max(c_ndrm,1)) 1=Gamma_b else 0
+    integer(int32), allocatable :: c_drm_node_int(:)   ! (0:max(nn-1,0)) 1 if interior/Gamma_b else 0
+
     logical :: c_acc_up = .false.
 
 contains
@@ -159,10 +173,31 @@ contains
             case ("strain_limit");   read(val, *) c_strain_limit
             case ("write_free"); read(val, *) c_write_free
             case ("write_mpmd"); read(val, *) c_write_mpmd
+            case ("drm_mode");   c_drm_mode = trim(val)
+            case ("drm_file");   c_drm_file = val
+            case ("drm_box");    read(val, *) c_drm_box(1:5)
+            case ("drm_phys");   read(val, *) c_drm_zsurf, c_drm_vp, c_drm_vs, c_drm_tshift
+            case ("drm_2d")
+                if (trim(val) == "none") then
+                    c_drm_2d = 0
+                else if (trim(val) == "sh") then
+                    c_drm_2d = 1
+                else if (trim(val) == "psv") then
+                    c_drm_2d = 2
+                else
+                    call carl_die(Tdomain, "unknown drm_2d mode: "//trim(val))
+                end if
             case default;        call carl_die(Tdomain, "unknown key in carl.input: "//trim(key))
             end select
         end do
         close(u)
+        c_drm_active = (trim(c_drm_mode) /= "none")
+        if (c_drm_active) then
+            if (trim(c_drm_mode) /= "plane1d") call carl_die(Tdomain, "unknown drm_mode: "//trim(c_drm_mode))
+            if (len_trim(c_drm_file) == 0) call carl_die(Tdomain, "drm_mode plane1d requires drm_file")
+            if (c_drm_vp <= 0.0_real64 .or. c_drm_vs <= 0.0_real64) &
+                call carl_die(Tdomain, "drm_mode plane1d requires drm_phys z_surf vp vs t_shift")
+        end if
         if (c_dt <= 0 .or. c_m < 1) call carl_die(Tdomain, "carl.input needs dt and m")
         if (len_trim(c_load) > 0 .and. len_trim(c_series) == 0) &
             call carl_die(Tdomain, "carl.input load requires series")
@@ -170,8 +205,8 @@ contains
             if (c_nmacro < 1) call carl_die(Tdomain, "mode free needs nmacro")
             loc_src = merge(1, 0, Tdomain%logicD%any_source)
             call MPI_Allreduce(loc_src, glob_src, 1, MPI_INTEGER, MPI_SUM, Tdomain%communicateur, ierr)
-            if (len_trim(c_load) == 0 .and. glob_src == 0) &
-                call carl_die(Tdomain, "mode free needs load+series or SEM3D source")
+            if (len_trim(c_load) == 0 .and. glob_src == 0 .and. .not. c_drm_active) &
+                call carl_die(Tdomain, "mode free needs load+series, drm_mode, or SEM3D source")
         else if (trim(c_mode) == "apply_test") then
             if (len_trim(c_cb_file) == 0 .or. len_trim(c_apply_in) == 0 .or. len_trim(c_apply_out) == 0) &
                 call carl_die(Tdomain, "mode apply_test needs cb, apply_in, apply_out")
@@ -932,6 +967,9 @@ contains
         if (c_nprobes > 0) then
             !$acc enter data copyin(c_pidx, c_pown_flag, c_pbuf)
         end if
+        if (c_drm_active) then
+            !$acc enter data copyin(c_drm_u, c_drm_v, c_drm_a, c_drm_lnum, c_drm_is_b, c_drm_node_int)
+        end if
 
         startup_init_done = .true.
         c_acc_up = .true.
@@ -942,6 +980,9 @@ contains
         integer :: n
         if (.not. c_acc_up) return
         !$acc wait(1)
+        if (c_drm_active) then
+            !$acc exit data delete(c_drm_u, c_drm_v, c_drm_a, c_drm_lnum, c_drm_is_b, c_drm_node_int)
+        end if
         if (c_nprobes > 0) then
             !$acc exit data delete(c_pidx, c_pown_flag, c_pbuf)
         end if
@@ -1146,7 +1187,13 @@ contains
         if (with_load .and. Tdomain%logicD%any_source) then
             call external_forces(Tdomain, t - 0.5_fpp * c_dt, nstep, 1)
         end if
+        if (with_load .and. c_drm_active) then
+            call add_drm_forces(Tdomain, real(t, real64))
+        end if
         call comm_forces(Tdomain, 1)
+        if (c_drm_2d /= 0) then
+            call apply_drm_2d_mask(Tdomain)
+        end if
         if (with_load .and. c_nl > 0) then
             s = series(Tdomain, t)
             nl = c_nl
@@ -1775,6 +1822,530 @@ contains
         end if
     end subroutine write_strain_monitor
 
+    ! -------------------------------------------------- Zero-Matrix-Storage Bielak DRM
+    subroutine init_drm(Tdomain)
+        type(domain), intent(inout) :: Tdomain
+        integer :: u, ios, nt, i, j, k, n, nn, ne, ngll, bnum, ee, idx, ie, ierr
+        integer :: loc_cnt(3), glob_cnt(3)
+        real(real64) :: vals(10), xc, yc, zc, inv_n3, u_rb(0:8,0:8,0:8,0:2), ku_rb(0:8,0:8,0:8,0:2), rb_err, rb_max
+        character(len=512) :: line
+        logical, allocatable :: elem_int(:), node_int(:), node_ext(:), is_b(:)
+        logical :: hit_b
+
+        ngll = Tdomain%sdom%ngll
+        nn   = Tdomain%sdom%nglltot
+        ne   = Tdomain%n_elem
+        if (ngll > 9) call carl_die(Tdomain, "DRM supports ngll <= 9")
+
+        ! 1. Read 10-column free-surface table (t ux uy uz vx vy vz ax ay az)
+        open(newunit=u, file=trim(c_drm_file), status="old", action="read", iostat=ios)
+        if (ios /= 0) call carl_die(Tdomain, "cannot open drm_file: "//trim(c_drm_file))
+        nt = 0
+        do
+            read(u, '(a)', iostat=ios) line
+            if (ios /= 0) exit
+            line = adjustl(line)
+            if (len_trim(line) == 0 .or. line(1:1) == "#") cycle
+            nt = nt + 1
+        end do
+        if (nt < 2) call carl_die(Tdomain, "drm_file has fewer than 2 samples")
+        c_drm_nt = nt
+        allocate(c_drm_u(0:2, nt), c_drm_v(0:2, nt), c_drm_a(0:2, nt))
+        rewind(u)
+        i = 0
+        do
+            read(u, '(a)', iostat=ios) line
+            if (ios /= 0) exit
+            line = adjustl(line)
+            if (len_trim(line) == 0 .or. line(1:1) == "#") cycle
+            read(line, *) vals
+            i = i + 1
+            if (i == 1) c_drm_t0_tab = vals(1)
+            if (i == 2) c_drm_dt_tab = vals(1) - c_drm_t0_tab
+            c_drm_u(:, i) = vals(2:4)
+            c_drm_v(:, i) = vals(5:7)
+            c_drm_a(:, i) = vals(8:10)
+        end do
+        close(u)
+        if (c_drm_dt_tab <= 0.0_real64) call carl_die(Tdomain, "non-positive dt in drm_file")
+
+        ! 2. Topological interior / exterior / Gamma_b partition (MPI-synchronized)
+        allocate(elem_int(0:max(ne-1,0)), node_int(0:max(nn-1,0)), node_ext(0:max(nn-1,0)), is_b(0:max(nn-1,0)))
+        allocate(c_drm_node_int(0:max(nn-1,0)))
+        elem_int = .false.; node_int = .false.; node_ext = .false.; is_b = .false.; c_drm_node_int = 0
+        inv_n3 = 1.0_real64 / real(ngll * ngll * ngll, real64)
+
+        do n = 0, ne - 1
+            if (Tdomain%specel(n)%domain /= DM_SOLID_CG) cycle
+            bnum = Tdomain%specel(n)%lnum / VCHUNK
+            ee   = mod(Tdomain%specel(n)%lnum, VCHUNK)
+            xc = 0.0_real64; yc = 0.0_real64; zc = 0.0_real64
+            do k = 0, ngll - 1
+                do j = 0, ngll - 1
+                    do i = 0, ngll - 1
+                        idx = Tdomain%sdom%Idom_(i, j, k, bnum, ee)
+                        xc = xc + real(c_xyz(0, idx), real64)
+                        yc = yc + real(c_xyz(1, idx), real64)
+                        zc = zc + real(c_xyz(2, idx), real64)
+                    end do
+                end do
+            end do
+            xc = xc * inv_n3; yc = yc * inv_n3; zc = zc * inv_n3
+            if (xc > c_drm_box(1) .and. xc < c_drm_box(2) .and. &
+                yc > c_drm_box(3) .and. yc < c_drm_box(4) .and. &
+                zc > c_drm_box(5)) then
+                elem_int(n) = .true.
+            end if
+            do k = 0, ngll - 1
+                do j = 0, ngll - 1
+                    do i = 0, ngll - 1
+                        idx = Tdomain%sdom%Idom_(i, j, k, bnum, ee)
+                        if (idx < nn) then
+                            if (elem_int(n)) then
+                                node_int(idx) = .true.
+                            else
+                                node_ext(idx) = .true.
+                            end if
+                        end if
+                    end do
+                end do
+            end do
+        end do
+
+        ! Synchronize node_int and node_ext across MPI rank boundaries
+        if (nn > 0) then
+            Tdomain%sdom%champs(1)%Veloc = 0.0_fpp
+            do idx = 0, nn - 1
+                if (node_int(idx)) Tdomain%sdom%champs(1)%Veloc(idx, 0) = 1.0_fpp
+                if (node_ext(idx)) Tdomain%sdom%champs(1)%Veloc(idx, 1) = 1.0_fpp
+            end do
+        end if
+        call comm_forces_solid_only(Tdomain, Tdomain%sdom%champs(1)%Veloc)
+        if (nn > 0) then
+            do idx = 0, nn - 1
+                if (Tdomain%sdom%champs(1)%Veloc(idx, 0) > 0.5_fpp) node_int(idx) = .true.
+                if (Tdomain%sdom%champs(1)%Veloc(idx, 1) > 0.5_fpp) node_ext(idx) = .true.
+                is_b(idx) = (node_int(idx) .and. node_ext(idx))
+                if (node_int(idx)) c_drm_node_int(idx) = 1
+            end do
+            Tdomain%sdom%champs(1)%Veloc = 0.0_fpp
+        end if
+
+        ! 3. Collect local DRM-layer elements (exterior elements touching Gamma_b)
+        c_ndrm = 0
+        do n = 0, ne - 1
+            if (Tdomain%specel(n)%domain /= DM_SOLID_CG) cycle
+            if (elem_int(n)) cycle
+            bnum = Tdomain%specel(n)%lnum / VCHUNK
+            ee   = mod(Tdomain%specel(n)%lnum, VCHUNK)
+            hit_b = .false.
+            chk_b: do k = 0, ngll - 1
+                do j = 0, ngll - 1
+                    do i = 0, ngll - 1
+                        idx = Tdomain%sdom%Idom_(i, j, k, bnum, ee)
+                        if (idx < nn .and. is_b(idx)) then
+                            hit_b = .true.; exit chk_b
+                        end if
+                    end do
+                end do
+            end do chk_b
+            if (hit_b) c_ndrm = c_ndrm + 1
+        end do
+
+        allocate(c_drm_lnum(max(c_ndrm, 1)))
+        allocate(c_drm_is_b(0:ngll-1, 0:ngll-1, 0:ngll-1, max(c_ndrm, 1)))
+        c_drm_lnum = 0; c_drm_is_b = 0
+
+        ie = 0
+        do n = 0, ne - 1
+            if (Tdomain%specel(n)%domain /= DM_SOLID_CG) cycle
+            if (elem_int(n)) cycle
+            bnum = Tdomain%specel(n)%lnum / VCHUNK
+            ee   = mod(Tdomain%specel(n)%lnum, VCHUNK)
+            hit_b = .false.
+            chk_b2: do k = 0, ngll - 1
+                do j = 0, ngll - 1
+                    do i = 0, ngll - 1
+                        idx = Tdomain%sdom%Idom_(i, j, k, bnum, ee)
+                        if (idx < nn .and. is_b(idx)) then
+                            hit_b = .true.; exit chk_b2
+                        end if
+                    end do
+                end do
+            end do chk_b2
+            if (.not. hit_b) cycle
+            ie = ie + 1
+            c_drm_lnum(ie) = Tdomain%specel(n)%lnum
+            do k = 0, ngll - 1
+                do j = 0, ngll - 1
+                    do i = 0, ngll - 1
+                        idx = Tdomain%sdom%Idom_(i, j, k, bnum, ee)
+                        if (idx < nn .and. is_b(idx)) c_drm_is_b(i, j, k, ie) = 1
+                    end do
+                end do
+            end do
+        end do
+
+        ! Self-test: rigid translation (1, 2, 3) on first local DRM element gives K^(e) u == 0
+        rb_err = 0.0_real64
+        if (c_ndrm > 0) then
+            bnum = c_drm_lnum(1) / VCHUNK
+            ee   = mod(c_drm_lnum(1), VCHUNK)
+            u_rb = 0.0_real64
+            u_rb(0:ngll-1, 0:ngll-1, 0:ngll-1, 0) = 1.0_real64
+            u_rb(0:ngll-1, 0:ngll-1, 0:ngll-1, 1) = 2.0_real64
+            u_rb(0:ngll-1, 0:ngll-1, 0:ngll-1, 2) = 3.0_real64
+            call drm_elem_Ku(Tdomain%sdom, ngll, bnum, ee, u_rb, ku_rb)
+            rb_err = maxval(abs(ku_rb(0:ngll-1, 0:ngll-1, 0:ngll-1, :))) / &
+                     max(real(Tdomain%sdom%props(ee, 0, 0, 0, cMu, bnum), real64), 1.0_real64)
+        end if
+        call MPI_Allreduce(rb_err, rb_max, 1, MPI_DOUBLE_PRECISION, MPI_MAX, Tdomain%communicateur, ierr)
+
+        loc_cnt = (/ count(elem_int), c_ndrm, count(is_b) /)
+        call MPI_Allreduce(loc_cnt, glob_cnt, 3, MPI_INTEGER, MPI_SUM, Tdomain%communicateur, ierr)
+        if (Tdomain%rank == 0) then
+            write(*,'(a,a,a,i0,a,i0,a,i0,a,i0,a,es10.2,a,i0)') &
+                "[carl-DRM] mode=", trim(c_drm_mode), ", 2d=", c_drm_2d, &
+                ", int_elems=", glob_cnt(1), ", drm_elems=", glob_cnt(2), &
+                ", Gamma_b_rnodes=", glob_cnt(3), ", RB_check=", rb_max, ", nt=", c_drm_nt
+        end if
+        if (glob_cnt(2) == 0) call carl_die(Tdomain, "DRM found 0 layer elements (check drm_box!)")
+        if (rb_max > 1e-10_real64) call carl_die(Tdomain, "DRM element K*u_rigid self-test failed!")
+    end subroutine init_drm
+
+    !! C^2-smooth Quintic Hermite interpolation of tabulated free-surface u(t)
+    pure real(real64) function drm_interp_u(comp, tau, nt, t0_tab, dt_tab, du, dv, da) result(uval)
+        !$acc routine seq
+        integer, intent(in) :: comp, nt
+        real(real64), intent(in) :: tau, t0_tab, dt_tab
+        real(real64), intent(in) :: du(0:2, nt), dv(0:2, nt), da(0:2, nt)
+        integer :: i0
+        real(real64) :: h, s, s2, s3, s4, s5, h00, h10, h20, h01, h11, h21
+        if (tau <= t0_tab) then
+            uval = 0.0_real64
+            return
+        end if
+        h = dt_tab
+        i0 = int((tau - t0_tab) / h) + 1
+        if (i0 >= nt) then
+            uval = du(comp, nt)
+            return
+        end if
+        if (i0 < 1) i0 = 1
+        s = (tau - (t0_tab + real(i0 - 1, real64) * h)) / h
+        s2 = s * s; s3 = s2 * s; s4 = s3 * s; s5 = s4 * s
+        h00 = 1.0_real64 - 10.0_real64 * s3 + 15.0_real64 * s4 - 6.0_real64 * s5
+        h10 = s - 6.0_real64 * s3 + 8.0_real64 * s4 - 3.0_real64 * s5
+        h20 = 0.5_real64 * s2 - 1.5_real64 * s3 + 1.5_real64 * s4 - 0.5_real64 * s5
+        h01 = 10.0_real64 * s3 - 15.0_real64 * s4 + 6.0_real64 * s5
+        h11 = -4.0_real64 * s3 + 7.0_real64 * s4 - 3.0_real64 * s5
+        h21 = 0.5_real64 * s3 - s4 + 0.5_real64 * s5
+        uval = h00 * du(comp, i0) + h10 * (h * dv(comp, i0)) + h20 * (h * h * da(comp, i0)) &
+             + h01 * du(comp, i0 + 1) + h11 * (h * dv(comp, i0 + 1)) + h21 * (h * h * da(comp, i0 + 1))
+    end function drm_interp_u
+
+    !! Exact 1D undamped flat-halfspace vertically incident + surface-reflected displacement
+    pure subroutine drm_eval_u0(z, t, zsurf, vp, vs, tshift, mode2d, nt, t0_tab, dt_tab, du, dv, da, u0)
+        !$acc routine seq
+        real(real64), intent(in) :: z, t, zsurf, vp, vs, tshift, t0_tab, dt_tab
+        integer, intent(in) :: mode2d, nt
+        real(real64), intent(in) :: du(0:2, nt), dv(0:2, nt), da(0:2, nt)
+        real(real64), intent(out) :: u0(0:2)
+        real(real64) :: dz, ts, tp
+        dz = zsurf - z
+        ts = dz / vs
+        tp = dz / vp
+        if (mode2d == 2) then
+            u0(0) = 0.0_real64
+        else
+            u0(0) = 0.5_real64 * (drm_interp_u(0, t - tshift + ts, nt, t0_tab, dt_tab, du, dv, da) + &
+                                  drm_interp_u(0, t - tshift - ts, nt, t0_tab, dt_tab, du, dv, da))
+        end if
+        if (mode2d == 1) then
+            u0(1) = 0.0_real64
+            u0(2) = 0.0_real64
+        else
+            u0(1) = 0.5_real64 * (drm_interp_u(1, t - tshift + ts, nt, t0_tab, dt_tab, du, dv, da) + &
+                                  drm_interp_u(1, t - tshift - ts, nt, t0_tab, dt_tab, du, dv, da))
+            u0(2) = 0.5_real64 * (drm_interp_u(2, t - tshift + tp, nt, t0_tab, dt_tab, du, dv, da) + &
+                                  drm_interp_u(2, t - tshift - tp, nt, t0_tab, dt_tab, du, dv, da))
+        end if
+    end subroutine drm_eval_u0
+
+    !! Matrix-free element stiffness evaluation: Ku = +K^(e) u_loc (identical to SEM3D calcul_forces_iso)
+    subroutine drm_elem_Ku(dom, ngll, bnum, ee, u_loc, Ku)
+        !$acc routine seq
+        type(domain_solid), intent(in) :: dom
+        integer, intent(in) :: ngll, bnum, ee
+        real(real64), intent(in) :: u_loc(0:8, 0:8, 0:8, 0:2)
+        real(real64), intent(out) :: Ku(0:8, 0:8, 0:8, 0:2)
+        integer :: i, j, k, l
+        real(real64) :: dux_xi, dux_et, dux_ze, duy_xi, duy_et, duy_ze, duz_xi, duz_et, duz_ze
+        real(real64) :: j00, j01, j02, j10, j11, j12, j20, j21, j22
+        real(real64) :: dxx, dxy, dxz, dyx, dyy, dyz, dzx, dzy, dzz
+        real(real64) :: xmu, xla, xla2mu, sxx, sxy, sxz, syy, syz, szz
+        real(real64) :: wjac, xt1, xt2, xt3, xt5, xt6, xt7, xt8, xt9, xt10, hp
+
+        do k = 0, ngll - 1
+            do j = 0, ngll - 1
+                do i = 0, ngll - 1
+                    Ku(i, j, k, 0) = 0.0_real64
+                    Ku(i, j, k, 1) = 0.0_real64
+                    Ku(i, j, k, 2) = 0.0_real64
+                end do
+            end do
+        end do
+
+        do k = 0, ngll - 1
+            do j = 0, ngll - 1
+                do i = 0, ngll - 1
+                    dux_xi = 0.0_real64; dux_et = 0.0_real64; dux_ze = 0.0_real64
+                    duy_xi = 0.0_real64; duy_et = 0.0_real64; duy_ze = 0.0_real64
+                    duz_xi = 0.0_real64; duz_et = 0.0_real64; duz_ze = 0.0_real64
+                    do l = 0, ngll - 1
+                        hp = real(dom%hprime(l, i), real64)
+                        dux_xi = dux_xi + u_loc(l, j, k, 0) * hp
+                        duy_xi = duy_xi + u_loc(l, j, k, 1) * hp
+                        duz_xi = duz_xi + u_loc(l, j, k, 2) * hp
+                        hp = real(dom%hprime(l, j), real64)
+                        dux_et = dux_et + u_loc(i, l, k, 0) * hp
+                        duy_et = duy_et + u_loc(i, l, k, 1) * hp
+                        duz_et = duz_et + u_loc(i, l, k, 2) * hp
+                        hp = real(dom%hprime(l, k), real64)
+                        dux_ze = dux_ze + u_loc(i, j, l, 0) * hp
+                        duy_ze = duy_ze + u_loc(i, j, l, 1) * hp
+                        duz_ze = duz_ze + u_loc(i, j, l, 2) * hp
+                    end do
+
+                    j00 = real(dom%InvGrad_(0, 0, i, j, k, bnum, ee), real64)
+                    j01 = real(dom%InvGrad_(0, 1, i, j, k, bnum, ee), real64)
+                    j02 = real(dom%InvGrad_(0, 2, i, j, k, bnum, ee), real64)
+                    j10 = real(dom%InvGrad_(1, 0, i, j, k, bnum, ee), real64)
+                    j11 = real(dom%InvGrad_(1, 1, i, j, k, bnum, ee), real64)
+                    j12 = real(dom%InvGrad_(1, 2, i, j, k, bnum, ee), real64)
+                    j20 = real(dom%InvGrad_(2, 0, i, j, k, bnum, ee), real64)
+                    j21 = real(dom%InvGrad_(2, 1, i, j, k, bnum, ee), real64)
+                    j22 = real(dom%InvGrad_(2, 2, i, j, k, bnum, ee), real64)
+
+                    dxx = dux_xi * j00 + dux_et * j01 + dux_ze * j02
+                    dxy = dux_xi * j10 + dux_et * j11 + dux_ze * j12
+                    dxz = dux_xi * j20 + dux_et * j21 + dux_ze * j22
+                    dyx = duy_xi * j00 + duy_et * j01 + duy_ze * j02
+                    dyy = duy_xi * j10 + duy_et * j11 + duy_ze * j12
+                    dyz = duy_xi * j20 + duy_et * j21 + duy_ze * j22
+                    dzx = duz_xi * j00 + duz_et * j01 + duz_ze * j02
+                    dzy = duz_xi * j10 + duz_et * j11 + duz_ze * j12
+                    dzz = duz_xi * j20 + duz_et * j21 + duz_ze * j22
+
+                    xmu = real(dom%props(ee, i, j, k, cMu, bnum), real64)
+                    xla = real(dom%props(ee, i, j, k, cLambda, bnum), real64)
+                    xla2mu = xla + 2.0_real64 * xmu
+                    sxx = xla2mu * dxx + xla * (dyy + dzz)
+                    sxy = xmu * (dxy + dyx)
+                    sxz = xmu * (dxz + dzx)
+                    syy = xla2mu * dyy + xla * (dxx + dzz)
+                    syz = xmu * (dyz + dzy)
+                    szz = xla2mu * dzz + xla * (dxx + dyy)
+
+                    wjac = real(dom%Jacob_(i, j, k, bnum, ee), real64) * &
+                           real(dom%GLLw(i), real64) * real(dom%GLLw(j), real64) * real(dom%GLLw(k), real64)
+                    xt1  = (sxx * j00 + sxy * j10 + sxz * j20) * wjac
+                    xt2  = (sxx * j01 + sxy * j11 + sxz * j21) * wjac
+                    xt3  = (sxx * j02 + sxy * j12 + sxz * j22) * wjac
+                    xt5  = (syy * j10 + sxy * j00 + syz * j20) * wjac
+                    xt6  = (syy * j11 + sxy * j01 + syz * j21) * wjac
+                    xt7  = (syy * j12 + sxy * j02 + syz * j22) * wjac
+                    xt8  = (szz * j20 + sxz * j00 + syz * j10) * wjac
+                    xt9  = (szz * j21 + sxz * j01 + syz * j11) * wjac
+                    xt10 = (szz * j22 + sxz * j02 + syz * j12) * wjac
+
+                    do l = 0, ngll - 1
+                        hp = real(dom%hprime(l, i), real64)
+                        Ku(l, j, k, 0) = Ku(l, j, k, 0) + hp * xt1
+                        Ku(l, j, k, 1) = Ku(l, j, k, 1) + hp * xt5
+                        Ku(l, j, k, 2) = Ku(l, j, k, 2) + hp * xt8
+                        hp = real(dom%hprime(l, j), real64)
+                        Ku(i, l, k, 0) = Ku(i, l, k, 0) + hp * xt2
+                        Ku(i, l, k, 1) = Ku(i, l, k, 1) + hp * xt6
+                        Ku(i, l, k, 2) = Ku(i, l, k, 2) + hp * xt9
+                        hp = real(dom%hprime(l, k), real64)
+                        Ku(i, j, l, 0) = Ku(i, j, l, 0) + hp * xt3
+                        Ku(i, j, l, 1) = Ku(i, j, l, 1) + hp * xt7
+                        Ku(i, j, l, 2) = Ku(i, j, l, 2) + hp * xt10
+                    end do
+                end do
+            end do
+        end do
+    end subroutine drm_elem_Ku
+
+    !! Inject zero-matrix-storage Bielak DRM forces P_b = -K_be u0_e, P_e = +K_eb u0_b
+    subroutine add_drm_forces(Tdomain, t_cur)
+        type(domain), intent(inout) :: Tdomain
+        real(real64), intent(in) :: t_cur
+        integer :: ie, ngll, ndrm, lnum, bnum, ee, i, j, k, idx, mode2d, nt
+        real(real64) :: zsurf, vp, vs, tshift, t0_tab, dt_tab
+        real(real64) :: u0(0:2)
+        real(real64) :: u_ext(0:8, 0:8, 0:8, 0:2), u_bnd(0:8, 0:8, 0:8, 0:2)
+        real(real64) :: ku_ext(0:8, 0:8, 0:8, 0:2), ku_bnd(0:8, 0:8, 0:8, 0:2)
+        if (c_ndrm <= 0) return
+        ngll   = Tdomain%sdom%ngll
+        ndrm   = c_ndrm
+        mode2d = c_drm_2d
+        nt     = c_drm_nt
+        zsurf  = c_drm_zsurf
+        vp     = c_drm_vp
+        vs     = c_drm_vs
+        tshift = c_drm_tshift
+        t0_tab = c_drm_t0_tab
+        dt_tab = c_drm_dt_tab
+        !$acc parallel loop async(1) present(Tdomain, Tdomain%sdom, Tdomain%sdom%champs, &
+        !$acc& Tdomain%sdom%champs(1), Tdomain%sdom%champs(1)%Veloc, Tdomain%sdom%m_Idom, &
+        !$acc& Tdomain%sdom%m_InvGrad, Tdomain%sdom%m_Jacob, Tdomain%sdom%GLLw, Tdomain%sdom%hprime, &
+        !$acc& Tdomain%sdom%props, c_xyz, c_drm_lnum, c_drm_is_b, c_drm_u, c_drm_v, c_drm_a) &
+        !$acc& private(lnum, bnum, ee, i, j, k, idx, u0, u_ext, u_bnd, ku_ext, ku_bnd)
+        do ie = 1, ndrm
+            lnum = c_drm_lnum(ie)
+            bnum = lnum / VCHUNK
+            ee   = mod(lnum, VCHUNK)
+            do k = 0, ngll - 1
+                do j = 0, ngll - 1
+                    do i = 0, ngll - 1
+                        idx = Tdomain%sdom%Idom_(i, j, k, bnum, ee)
+                        call drm_eval_u0(real(c_xyz(2, idx), real64), t_cur, zsurf, vp, vs, tshift, &
+                                         mode2d, nt, t0_tab, dt_tab, c_drm_u, c_drm_v, c_drm_a, u0)
+                        if (c_drm_is_b(i, j, k, ie) == 1) then
+                            u_bnd(i, j, k, 0:2) = u0(0:2)
+                            u_ext(i, j, k, 0:2) = 0.0_real64
+                        else
+                            u_bnd(i, j, k, 0:2) = 0.0_real64
+                            u_ext(i, j, k, 0:2) = u0(0:2)
+                        end if
+                    end do
+                end do
+            end do
+            call drm_elem_Ku(Tdomain%sdom, ngll, bnum, ee, u_ext, ku_ext)
+            call drm_elem_Ku(Tdomain%sdom, ngll, bnum, ee, u_bnd, ku_bnd)
+            do k = 0, ngll - 1
+                do j = 0, ngll - 1
+                    do i = 0, ngll - 1
+                        idx = Tdomain%sdom%Idom_(i, j, k, bnum, ee)
+                        if (c_drm_is_b(i, j, k, ie) == 1) then
+                            !$acc atomic update
+                            Tdomain%sdom%champs(1)%Veloc(idx, 0) = Tdomain%sdom%champs(1)%Veloc(idx, 0) - real(ku_ext(i, j, k, 0), fpp)
+                            !$acc atomic update
+                            Tdomain%sdom%champs(1)%Veloc(idx, 1) = Tdomain%sdom%champs(1)%Veloc(idx, 1) - real(ku_ext(i, j, k, 1), fpp)
+                            !$acc atomic update
+                            Tdomain%sdom%champs(1)%Veloc(idx, 2) = Tdomain%sdom%champs(1)%Veloc(idx, 2) - real(ku_ext(i, j, k, 2), fpp)
+                        else
+                            !$acc atomic update
+                            Tdomain%sdom%champs(1)%Veloc(idx, 0) = Tdomain%sdom%champs(1)%Veloc(idx, 0) + real(ku_bnd(i, j, k, 0), fpp)
+                            !$acc atomic update
+                            Tdomain%sdom%champs(1)%Veloc(idx, 1) = Tdomain%sdom%champs(1)%Veloc(idx, 1) + real(ku_bnd(i, j, k, 1), fpp)
+                            !$acc atomic update
+                            Tdomain%sdom%champs(1)%Veloc(idx, 2) = Tdomain%sdom%champs(1)%Veloc(idx, 2) + real(ku_bnd(i, j, k, 2), fpp)
+                        end if
+                    end do
+                end do
+            end do
+        end do
+    end subroutine add_drm_forces
+
+    !! Exact 2D antiplane SH (vy=vz=0) or plane-strain P-SV (vx=0) projection on prismatic x-slab
+    subroutine apply_drm_2d_mask(Tdomain)
+        type(domain), intent(inout) :: Tdomain
+        integer :: nn, npml, idx, j
+        nn   = Tdomain%sdom%nglltot
+        npml = Tdomain%spmldom%nglltot
+        if (c_drm_2d == 1) then
+            if (nn > 0) then
+                !$acc parallel loop async(1) present(Tdomain, Tdomain%sdom, Tdomain%sdom%champs, &
+                !$acc& Tdomain%sdom%champs(1), Tdomain%sdom%champs(1)%Veloc)
+                do idx = 0, nn - 1
+                    Tdomain%sdom%champs(1)%Veloc(idx, 1) = 0.0_fpp
+                    Tdomain%sdom%champs(1)%Veloc(idx, 2) = 0.0_fpp
+                end do
+            end if
+            if (npml > 0) then
+#ifdef CPML
+                !$acc parallel loop async(1) present(Tdomain, Tdomain%spmldom, Tdomain%spmldom%champs, &
+                !$acc& Tdomain%spmldom%champs(1), Tdomain%spmldom%champs(1)%Forces)
+                do idx = 0, npml - 1
+                    Tdomain%spmldom%champs(1)%Forces(idx, 1) = 0.0_fpp
+                    Tdomain%spmldom%champs(1)%Forces(idx, 2) = 0.0_fpp
+                end do
+#else
+                !$acc parallel loop collapse(2) async(1) present(Tdomain, Tdomain%spmldom, Tdomain%spmldom%champs, &
+                !$acc& Tdomain%spmldom%champs(1), Tdomain%spmldom%champs(1)%ForcesPML)
+                do j = 0, 2
+                    do idx = 0, npml - 1
+                        Tdomain%spmldom%champs(1)%ForcesPML(idx, 1, j) = 0.0_fpp
+                        Tdomain%spmldom%champs(1)%ForcesPML(idx, 2, j) = 0.0_fpp
+                    end do
+                end do
+#endif
+            end if
+        else if (c_drm_2d == 2) then
+            if (nn > 0) then
+                !$acc parallel loop async(1) present(Tdomain, Tdomain%sdom, Tdomain%sdom%champs, &
+                !$acc& Tdomain%sdom%champs(1), Tdomain%sdom%champs(1)%Veloc)
+                do idx = 0, nn - 1
+                    Tdomain%sdom%champs(1)%Veloc(idx, 0) = 0.0_fpp
+                end do
+            end if
+            if (npml > 0) then
+#ifdef CPML
+                !$acc parallel loop async(1) present(Tdomain, Tdomain%spmldom, Tdomain%spmldom%champs, &
+                !$acc& Tdomain%spmldom%champs(1), Tdomain%spmldom%champs(1)%Forces)
+                do idx = 0, npml - 1
+                    Tdomain%spmldom%champs(1)%Forces(idx, 0) = 0.0_fpp
+                end do
+#else
+                !$acc parallel loop collapse(2) async(1) present(Tdomain, Tdomain%spmldom, Tdomain%spmldom%champs, &
+                !$acc& Tdomain%spmldom%champs(1), Tdomain%spmldom%champs(1)%ForcesPML)
+                do j = 0, 2
+                    do idx = 0, npml - 1
+                        Tdomain%spmldom%champs(1)%ForcesPML(idx, 0, j) = 0.0_fpp
+                    end do
+                end do
+#endif
+            end if
+        end if
+    end subroutine apply_drm_2d_mask
+
+    subroutine log_drm_energy(Tdomain, step_n, t_cur, ekin_all, epot_all)
+        type(domain), intent(in) :: Tdomain
+        integer, intent(in) :: step_n
+        real(fpp), intent(in) :: t_cur
+        real(real64), intent(in) :: ekin_all, epot_all
+        integer :: nn, idx, ierr
+        real(real64) :: ei, ee, loc(2), glob(2), vx, vy, vz, v2, m_i, ratio
+        nn = Tdomain%sdom%nglltot
+        ei = 0.0_real64; ee = 0.0_real64
+        if (nn > 0) then
+            !$acc parallel loop async(1) present(Tdomain, Tdomain%sdom, Tdomain%sdom%MassMat, &
+            !$acc& c_v, c_inv_mult, c_drm_node_int) reduction(+:ei, ee) private(vx, vy, vz, v2, m_i)
+            do idx = 0, nn - 1
+                vx = c_v(idx, 0); vy = c_v(idx, 1); vz = c_v(idx, 2)
+                v2 = vx*vx + vy*vy + vz*vz
+                m_i = 1.0_fpp / Tdomain%sdom%MassMat(idx)
+                if (c_drm_node_int(idx) == 1) then
+                    ei = ei + 0.5_real64 * c_inv_mult(idx) * m_i * v2
+                else
+                    ee = ee + 0.5_real64 * c_inv_mult(idx) * m_i * v2
+                end if
+            end do
+            !$acc wait(1)
+        end if
+        loc = (/ ei, ee /)
+        call MPI_Allreduce(loc, glob, 2, MPI_DOUBLE_PRECISION, MPI_SUM, Tdomain%communicateur, ierr)
+        ratio = glob(2) / max(glob(1), 1e-30_real64)
+        if (Tdomain%rank == 0) then
+            write(*,'(a,i5,a,f7.4,a,es11.3,a,es11.3,a,es10.2,a,es11.3)') &
+                "[carl-DRM] step ", step_n, " t=", t_cur, " E_int_kin=", glob(1), &
+                " E_ext_kin=", glob(2), " ext/int=", ratio, " E_tot=", ekin_all + epot_all
+        end if
+    end subroutine log_drm_energy
+
     ! -------------------------------------------------- mode: mpmd
     subroutine run_mpmd(Tdomain, nsteps_done)
         type(domain), intent(inout) :: Tdomain
@@ -1910,6 +2481,7 @@ contains
 
         call init_snapshots(Tdomain)
         call init_strain_monitor(Tdomain)
+        if (c_drm_active) call init_drm(Tdomain)
 
         ! Upload all SEM3D + CArl arrays onto GPU (no-op on CPU build)
         call carl_acc_enter(Tdomain)
@@ -1950,9 +2522,13 @@ contains
                     end if
                     loc_e = (/ ekin, epot /)
                     call MPI_Allreduce(loc_e, glob_e, 2, MPI_DOUBLE_PRECISION, MPI_SUM, Tdomain%communicateur, ierr)
-                    if (Tdomain%rank == 0) write(*,'(a,i4,a,f7.4,a,es12.4,a,es12.4,a,es12.4)') &
-                        "[carl-free] step ", n+1, "  t=", real((n+1)*c_m, fpp)*c_dt, &
-                        "  E_kin=", glob_e(1), "  E_pot=", glob_e(2), "  E_tot=", glob_e(1)+glob_e(2)
+                    if (c_drm_active) then
+                        call log_drm_energy(Tdomain, n+1, real((n+1)*c_m, fpp)*c_dt, glob_e(1), glob_e(2))
+                    else if (Tdomain%rank == 0) then
+                        write(*,'(a,i4,a,f7.4,a,es12.4,a,es12.4,a,es12.4)') &
+                            "[carl-free] step ", n+1, "  t=", real((n+1)*c_m, fpp)*c_dt, &
+                            "  E_kin=", glob_e(1), "  E_pot=", glob_e(2), "  E_tot=", glob_e(1)+glob_e(2)
+                    end if
                 end if
             end do
             if (Tdomain%rank == 0) write(*,'(a,i0,a,f10.3,a)') "[carl] ", c_nmacro * c_m, &
