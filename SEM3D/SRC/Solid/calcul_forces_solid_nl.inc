@@ -131,8 +131,10 @@ subroutine SUBPROCNAME2(dom,ngllvar,bnum,Fox,Foy,Foz,Depla)
     real(fpp) :: F1,F2,F3
 #endif
     real(fpp), dimension(0:5) :: start,trial,center,dEps_alpha,dEpsP
-    real(fpp)  :: syld,ckin,kkin,biso,rinf,radius,alpha_epl
-    logical    :: st_epl
+    real(fpp)  :: syld,ckin,kkin,biso,rinf,radius,eta,vp_exp
+    ! re-declare these together with the rate-independent branch below
+    !real(fpp)  :: alpha_epl
+    !logical    :: st_epl
 
 #ifdef ANISO
     real(fpp) :: Eyz, Exz, Exy
@@ -242,50 +244,95 @@ subroutine SUBPROCNAME2(dom,ngllvar,bnum,Fox,Foy,Foz,Depla)
                 sxy = sxy/M_SQRT2
 #undef CC
 #else
-                ! LINEAR ELASTIC ISOTROPE
-                xmu = dom%props(ee,i,j,k,cMu,bnum)
-                xla = dom%props(ee,i,j,k,cLambda,bnum)
+                ! ELASTIC MODULI
+                xmu    = dom%props(ee,i,j,k,cMu,bnum)
+                xla    = dom%props(ee,i,j,k,cLambda,bnum)
                 xla2mu = xla + 2. * xmu
-                sxx = xla2mu * DXX + xla * ( DYY + DZZ )
-                sxy = xmu * ( DXY + DYX )
-                sxz = xmu * ( DXZ + DZX )
-                syy = xla2mu * DYY + xla * ( DXX + DZZ )
-                syz = xmu * ( DYZ + DZY )
-                szz = xla2mu * DZZ + xla * ( DXX + DYY )
 #endif
 
-                start       =   dom%stress_(0:5,i,j,k,bnum,ee)
-                center      =   dom%center_(0:5,i,j,k,bnum,ee)
-                radius      =   zero
-                syld        =   dom%props(ee,i,j,k,cSyld,bnum)
-                kkin        =   dom%props(ee,i,j,k,cKKin,bnum)
-                rinf        =   dom%props(ee,i,j,k,cRinf,bnum)
-                biso        =   dom%props(ee,i,j,k,cBiso,bnum)
-                ckin        =   dom%props(ee,i,j,k,cCKin,bnum)
+                !==========================================================
+                ! INCREMENTAL CONSTITUTIVE UPDATE
+                !
+                ! PROCNAME above loads the VELOCITY field into tDepla, so
+                ! DXX..DZZ computed here are velocity gradients and
+                !
+                !     dEps = sym(grad v^n)*dt
+                !
+                ! is the strain increment over the step.  Together with the
+                ! corrector of newmark_corrector_solid,
+                !
+                !     v^{n+1} = v^n + dt*a^n ,   u^{n+1} = u^n + dt*v^{n+1}
+                !
+                ! the accumulated strain telescopes onto the displacement
+                ! one,
+                !
+                !     sum_{m=0..n} dt*eps(v^m) = eps(u^n) - eps(u^0) + dt*eps(v^0)
+                !
+                ! so for a body starting from rest the stress entering the
+                ! force integral at step n is exactly the DEL:eps(u^n) that
+                ! calcul_forces_solid.inc builds from the displacement.  The
+                ! velocity form is therefore exact and not an extra
+                ! approximation -- PROVIDED this routine runs once per time
+                ! step.  That holds for Newmark but not for the 6-stage LDDRK
+                ! stepper, which is rejected in read_input.f90.
+                !==========================================================
+                start  = dom%stress_  (0:5,i,j,k,bnum,ee)
+                center = dom%center_  (0:5,i,j,k,bnum,ee)
+                dEpsP  = dom%plstrain_(0:5,i,j,k,bnum,ee)
+                radius = dom%radius_  (i,j,k,bnum,ee)
 
-                dEps_alpha(0:5) = (/dxx,dyy,dzz,(dxy+dyx),(dxz+dzx),(dyz+dzy)/)
-                dEps_alpha(0:5) = dEps_alpha(0:5)*dom%dt
-                dom%strain_(0:5,i,j,k,bnum,ee) = dom%strain_(0:5,i,j,k,bnum,ee) + dEps_alpha(0:5)
-                dEpsP(0:5)      = dom%plstrain_(0:5,i,j,k,bnum,ee)
+                syld   = dom%props(ee,i,j,k,cSyld,bnum)
+                kkin   = dom%props(ee,i,j,k,cKKin,bnum)
+                rinf   = dom%props(ee,i,j,k,cRinf,bnum)
+                biso   = dom%props(ee,i,j,k,cBiso,bnum)
+                ckin   = dom%props(ee,i,j,k,cCKin,bnum)
+                eta    = dom%props(ee,i,j,k,cVeta,bnum)
+                vp_exp = dom%props(ee,i,j,k,cVexp,bnum)
+
+                ! STRAIN INCREMENT (engineering shear components)
+                dEps_alpha(0:5) = (/dxx,dyy,dzz,(dxy+dyx),(dxz+dzx),(dyz+dzy)/)*dom%dt
+                dom%strain_(0:5,i,j,k,bnum,ee) = dom%strain_(0:5,i,j,k,bnum,ee) &
+                                               + dEps_alpha(0:5)
 
 #ifdef ANISO
 #warning "ANISO/NONLINEAR: NOT WORKING!"
+                ! There is no anisotropic form of the Lemaitre-Chaboche /
+                ! Perzyna update: it is written on the isotropic Lame
+                ! constants.  calcul_forces_aniso_nl.F90 nevertheless defines
+                ! ANISO, so this branch is compiled; hold the stress at its
+                ! previous value rather than leaving trial undefined, which
+                ! fed uninitialised memory into dom%stress_ and the force
+                ! integral.  Anisotropic nonlinear runs are still wrong -- the
+                ! #warning above stands -- but they are no longer undefined.
+                trial = start
 #else
-                sxx = xla2mu*dEps_alpha(0)+xla*sum(dEps_alpha(1:2))
-                syy = xla2mu*dEps_alpha(1)+xla*(dEps_alpha(0)+dEps_alpha(2))
-                szz = xla2mu*dEps_alpha(2)+xla*sum(dEps_alpha(0:1))
-                sxy = xmu*dEps_alpha(3)
-                sxz = xmu*dEps_alpha(4)
-                syz = xmu*dEps_alpha(5)
-                trial = (/sxx,syy,szz,sxy,sxz,syz/)
-                call check_plasticity(trial, start, center, radius, &
-                    syld, st_epl, alpha_epl)
+                ! RATE-INDEPENDENT ELASTOPLASTIC BRANCH (kept for reference)
+                ! Re-declare alpha_epl/st_epl above before enabling this.
+                !trial(0) = start(0) + xla2mu*dEps_alpha(0)+xla*sum(dEps_alpha(1:2))
+                !trial(1) = start(1) + xla2mu*dEps_alpha(1)+xla*(dEps_alpha(0)+dEps_alpha(2))
+                !trial(2) = start(2) + xla2mu*dEps_alpha(2)+xla*sum(dEps_alpha(0:1))
+                !trial(3) = start(3) + xmu*dEps_alpha(3)
+                !trial(4) = start(4) + xmu*dEps_alpha(4)
+                !trial(5) = start(5) + xmu*dEps_alpha(5)
+                !call check_plasticity(trial, start, center, radius, &
+                !    syld, st_epl, alpha_epl)
+                !if (st_epl) then
+                !    dEps_alpha = (one-alpha_epl)*dEps_alpha
+                !    call plastic_corrector(dEps_alpha, trial, center, syld, &
+                !        radius, biso, rinf, ckin, kkin, xmu, xla, dEpsP)
+                !end if
 
-                if (st_epl) then
-                    dEps_alpha = (one-alpha_epl)*dEps_alpha
-                    call plastic_corrector(dEps_alpha, trial, center, syld, &
-                        radius, biso, rinf, ckin, kkin, xmu, xla, dEpsP)
-                end if
+                ! VISCOPLASTIC BRANCH (PERZYNA OVERSTRESS, IMPLICIT)
+                ! check_viscoplasticity applies the elastic predictor itself
+                ! and updates trial/center/radius/dEpsP in place, so it must
+                ! start from the stress left by the previous step.  Writing
+                ! the elastic predictor here as well would count DEL:dEps
+                ! twice.
+                trial = start
+                call check_viscoplasticity(dEps_alpha, trial, center, radius, &
+                    dEpsP, syld, eta, vp_exp, biso, rinf, ckin, kkin, xla, xmu, &
+                    dom%dt)
+
                 sxx = trial(0)
                 syy = trial(1)
                 szz = trial(2)
@@ -294,10 +341,10 @@ subroutine SUBPROCNAME2(dom,ngllvar,bnum,Fox,Foy,Foz,Depla)
                 syz = trial(5)
 #endif
 
-                dom%stress_(0:5,i,j,k,bnum,ee)   = trial(0:5)
-                dom%center_(0:5,i,j,k,bnum,ee)   = center(0:5)
+                dom%stress_  (0:5,i,j,k,bnum,ee) = trial(0:5)
+                dom%center_  (0:5,i,j,k,bnum,ee) = center(0:5)
                 dom%plstrain_(0:5,i,j,k,bnum,ee) = dEpsP(0:5)
-                dom%radius_(i,j,k,bnum,ee)       = zero !radius
+                dom%radius_  (i,j,k,bnum,ee)     = radius
                 !
                 !=====================
                 !       FX

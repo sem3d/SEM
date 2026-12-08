@@ -20,6 +20,13 @@ module nonlinear
     real(KIND=8), parameter :: PSI  = one!5.0D0
     real(KIND=8), parameter :: OMEGA= zero!1.0D6
 
+    ! VISCOPLASTIC (PERZYNA) LOCAL SOLVER
+    ! VPTOL is relative to the largest admissible multiplier F_tr/(3*mu), so it
+    ! is a dimensionless strain tolerance; VP_MAXIT bounds the safeguarded
+    ! Newton iteration, which is bracketed and therefore always converges.
+    real(KIND=8), parameter :: VPTOL = 1.0D-12
+    integer,      parameter :: VP_MAXIT = 50
+
 contains
 
     !****************************************************************************
@@ -118,21 +125,30 @@ contains
 
     subroutine mises_yld_locus(stress,center,radius,syld,FM,gradF)
         ! intent IN
-        real(fpp), intent(in)  :: radius,syld
+        real(fpp),                      intent(in)  :: radius,syld
         real(fpp), dimension(0:5), intent(in)  :: stress,center
         ! intent OUT
-        real(fpp), intent(out) :: FM
+        real(fpp),                      intent(out) :: FM
         real(fpp), dimension(0:5), intent(out) :: gradF
         !
         real(fpp), dimension(0:5) :: dev
-        real(fpp) :: tau_eq
+        real(fpp)                 :: tau_eq,tau_min
         ! COMPUTE STRESS COMPONENTS
         call tensor_deviator(stress,dev)
         ! COMPUTE MISES FUNCTION
         call tau_mises(dev-center,tau_eq)
+        FM = tau_eq - syld - radius
         ! COMPUTE MISES FUNCTION GRADIENT
-        FM     = tau_eq - syld - radius
-        gradF = three*half*Avector*(dev-center)/(max(tau_eq,0.00000001d0))
+        ! The direction is undefined at tau_eq = 0, but that state is always
+        ! strictly inside the locus (FM = -syld-radius < 0), so no flow rule
+        ! ever uses the gradient there: returning zero removes the 0/0 while
+        ! leaving FM exact.  The floor is scaled on syld to stay unit free.
+        tau_min = 1.0D-12*max(abs(syld),abs(radius),tiny(tau_eq))
+        if (tau_eq > tau_min) then
+            gradF = three*half*Avector*(dev-center)/tau_eq
+        else
+            gradF = zero
+        endif
         !
         return
         !
@@ -228,39 +244,144 @@ contains
         !
     end subroutine check_plasticity
 
+
     !****************************************************************************
-    ! CHECK VISCOPLASTICITY (PERZYNA OVERSTRESS MODEL)
+    ! MISES EQUIVALENT SCALAR PRODUCT
     !
-    ! Instead of enforcing the consistency condition f = 0, the viscoplastic
-    ! strain increment is computed directly as:
+    !   <a,b> = 3/2 * sum_i Avector_i * a_i * b_i
     !
-    !    deltaepsilon_vp = deltat * phi(F) * gradg
+    ! built so that <a,a> = tau_mises(a)**2 for any deviatoric Voigt tensor.
+    ! It is the natural pairing for the radial-return algebra below: the trial
+    ! relative stress satisfies <xi,udir> = tau_mises(xi) when udir = xi/tau.
+    !****************************************************************************
+
+    subroutine mises_dot(a,b,res)
+        ! intent IN
+        real(fpp), dimension(0:5), intent(in)  :: a,b
+        ! intent OUT
+        real(fpp),                 intent(out) :: res
+        !
+        res = three*half*dot_product(Avector*a,b)
+        !
+        return
+        !
+    end subroutine mises_dot
+
+    !****************************************************************************
+    ! EQUIVALENT NORM OF A STRAIN-LIKE VOIGT TENSOR
     !
-    ! where the Perzyna kernel is:
+    !   eq(e) = sqrt(2/3 * e_ij e_ij)
     !
-    !    phi(F) = (1/eta) * < F / syld >**N
+    ! With the engineering-shear Voigt convention used throughout SEM
+    ! (e(3:5) = 2*e_12, 2*e_13, 2*e_23) the contraction e_ij e_ij reads
+    ! sum_i A1vector_i * e_i**2, hence the weights below.
     !
-    ! with <x> = max(0, x) (Macaulay bracket).
+    ! The flow direction gradF returned by mises_yld_locus is normalised in
+    ! exactly this measure, eq(gradF) = 1, so that the Perzyna kernel phi is
+    ! the equivalent viscoplastic strain rate and eta carries units of time.
+    !****************************************************************************
+
+    subroutine eq_strain_norm(e,res)
+        ! intent IN
+        real(fpp), dimension(0:5), intent(in)  :: e
+        ! intent OUT
+        real(fpp),                 intent(out) :: res
+        !
+        res = sqrt(two/three*dot_product(A1vector*e,e))
+        !
+        return
+        !
+    end subroutine eq_strain_norm
+
+    !****************************************************************************
+    ! CHECK VISCOPLASTICITY (PERZYNA OVERSTRESS MODEL, IMPLICIT INTEGRATION)
     !
-    ! The stress is then updated elastically from the total strain minus the
-    ! viscoplastic part, and hardening variables are incremented in the same
-    ! way as in ep_integration.
+    ! Rate-dependent counterpart of plastic_corrector: the consistency
+    ! condition f = 0 is replaced by the Perzyna (1963) overstress flow rule
+    !
+    !    d(eps_vp)/dt = phi(F) * dg/dsigma ,   phi(F) = (1/eta) * <F/syld>**N
+    !
+    ! with <x> = max(0,x) the Macaulay bracket and associated flow
+    ! (g = f = Mises locus).  phi vanishes for F <= 0, so no yield-surface
+    ! intersection search is needed: the elastic branch comes out of the
+    ! bracket on its own.
+    !
+    ! ---------------------------------------------------------------------------
+    ! WHY THIS IS SOLVED IMPLICITLY
+    ! ---------------------------------------------------------------------------
+    ! Evaluating phi at the start-of-step state (forward Euler) is only stable
+    ! for
+    !
+    !    dt < 2*eta*syld / (3*mu*N*<F/syld>**(N-1))
+    !
+    ! because the overstress relaxes with the characteristic time
+    ! eta*syld/(3*mu*N).  With the parameters used for soft soils
+    ! (eta = 1e-3 s, N = 4, syld ~ 2 kPa, mu ~ 1e8 Pa) that bound is of the
+    ! order of 1e-9 s, i.e. five orders of magnitude below any usable SEM
+    ! time step, and the explicit update diverges on the first loaded step.
+    ! The flow rule is therefore integrated with backward Euler, which is
+    ! unconditionally stable and has the two correct limits:
+    !
+    !    dt/eta -> 0    =>  dp -> 0           (elastic step)
+    !    dt/eta -> inf  =>  F  -> 0           (rate-independent return map)
+    !
+    ! ---------------------------------------------------------------------------
+    ! ALGORITHM
+    ! ---------------------------------------------------------------------------
+    ! (1) Elastic predictor          sigma_tr = sigma_n + DEL:dEps
+    ! (2) Trial relative stress      xi_tr = dev(sigma_tr) - X_n
+    !                                tau_tr = tau_mises(xi_tr)
+    !                                udir   = xi_tr/tau_tr        (frozen)
+    ! (3) If F_tr = tau_tr - syld - R_n <= 0 the step is elastic: return.
+    ! (4) Solve the scalar residual for the equivalent viscoplastic strain
+    !     increment dp >= 0
+    !
+    !        r(dp) = dp - dt*(1/eta)*<F(dp)/syld>**N = 0
+    !
+    !     with the closed-form backward-Euler updates in the frozen direction
+    !
+    !        tau(dp) = tau_tr - 3*mu*dp + dp*(kkin*Xu - Ckin)/(1 + dp*kkin)
+    !        R(dp)   = (R_n + dp*biso*Rinf)/(1 + dp*biso)
+    !        F(dp)   = tau(dp) - syld - R(dp)
+    !        Xu      = <X_n,udir>
+    !
+    !     r is strictly increasing (dr/d(dp) >= 1), r(0) <= 0 and
+    !     r(F_tr/(3*mu)) >= 0, so [0, F_tr/(3*mu)] brackets the unique root
+    !     and a bisection-safeguarded Newton iteration cannot fail.
+    ! (5) Close the state
+    !
+    !        dEps_vp = dp * gradF
+    !        sigma   = sigma_tr - DEL:dEps_vp
+    !        X       = (X_n + dp*Ckin*udir)/(1 + dp*kkin)
+    !        R       = (R_n + dp*biso*Rinf)/(1 + dp*biso)
+    !        eps_p   = eps_p + dEps_vp
+    !
+    ! Freezing the flow direction at udir is exact whenever X_n is coaxial
+    ! with xi_tr, and is the usual radial-return approximation otherwise; it
+    ! is the same assumption made by the rate-independent drift correction.
+    !
+    ! Reference
+    ! ---------
+    !   Perzyna P. (1963). The constitutive equations for rate sensitive
+    !   plastic materials. Q. Appl. Math. 20(4), 321-332.
     !
     ! Arguments
     ! ---------
-    !    dEps         : total strain increment (in)
-    !    stress       : stress at start of step, updated on exit (inout)
-    !    center       : back-stress tensor (inout)
-    !    radius       : isotropic hardening variable (inout)
-    !    pstrain      : accumulated plastic strain tensor (inout)
-    !    syld         : initial yield stress
-    !    eta          : viscosity parameter  (> 0)
-    !    vp_exp       : Perzyna exponent N    (>= 1)
-    !    biso,Rinf    : isotropic hardening parameters
-    !    Ckin,kkin    : kinematic hardening parameters
-    !    lambda,mu    : elastic Lame constants
-    !    dt           : time-step size
-    !    dEps_vp      : viscoplastic strain increment (out)
+    !   dEps    : total strain increment (in)
+    !   stress  : stress at start of step, updated on exit (inout)
+    !   center  : back-stress tensor X (inout)
+    !   radius  : isotropic hardening variable R (inout)
+    !   pstrain : accumulated viscoplastic strain tensor (inout)
+    !   syld    : initial yield stress            (> 0, else no-op)
+    !   eta     : Perzyna viscosity [s]           (> 0, else no-op)
+    !   vp_exp  : Perzyna exponent N              (>= 1)
+    !   biso    : isotropic hardening rate
+    !   Rinf    : saturation value of R
+    !   Ckin    : Armstrong-Frederick kinematic modulus
+    !   kkin    : Armstrong-Frederick recall parameter
+    !   lambda  : first Lame constant
+    !   mu      : shear modulus
+    !   dt      : time-step size [s]
     !****************************************************************************
 
     subroutine check_viscoplasticity(dEps, stress, center, radius, &
@@ -270,224 +391,349 @@ contains
         implicit none
 
         ! ---- intent IN ---------------------------------------------------------
-        real(fpp), intent(in)  :: syld, eta, vp_exp
-        real(fpp), intent(in)  :: biso, Rinf, Ckin, kkin
-        real(fpp), intent(in)  :: lambda, mu, dt
-        real(fpp), dimension(0:5), intent(in) :: dEps
+        real(fpp),                 intent(in)    :: syld, eta, vp_exp
+        real(fpp),                 intent(in)    :: biso, Rinf, Ckin, kkin
+        real(fpp),                 intent(in)    :: lambda, mu, dt
+        real(fpp), dimension(0:5), intent(in)    :: dEps
 
         ! ---- intent INOUT ------------------------------------------------------
-        real(fpp), dimension(0:5), intent(inout)    :: stress, center, pstrain
-        real(fpp), intent(inout)                    :: radius
+        real(fpp), dimension(0:5), intent(inout) :: stress, center, pstrain
+        real(fpp),                 intent(inout) :: radius
 
         ! ---- local -------------------------------------------------------------
-        real(fpp), dimension(0:5)     :: dEps_vp
         real(fpp), dimension(0:5,0:5) :: DEL
-        real(fpp), dimension(0:5)     :: gradF, dstress, dcenter
-        real(fpp)                     :: FM, phi_F, dradius
-        real(fpp)                     :: overstress, hard
+        real(fpp), dimension(0:5)     :: strial, xitrial, udir, gradG, dEps_vp
+        real(fpp)                     :: tau_tr, Ftrial, Xu, PlastM, PHI, Ckeff
+        real(fpp)                     :: dp, dplo, dphi, dpnew, dpscale
+        real(fpp)                     :: res, dres, Fvp, dFvp, den, denR
+        integer                       :: it
 
         ! ------------------------------------------------------------------ (1)
-        ! Evaluate the yield function F at the current stress state.
-        ! gradF = df/dsigma = dg/dsigma  (associated flow rule, Mises surface)
+        ! Elastic predictor.  The whole strain increment is applied first; the
+        ! viscoplastic part is removed in step (5) once dp is known.
         ! ------------------------------------------------------------------ (1)
-        call mises_yld_locus(stress, center, radius, syld, FM, gradF)
-
-        ! ------------------------------------------------------------------ (2)
-        ! Perzyna kernel  phi(F) = (1/eta) * < F/syld >**N
-        ! Macaulay bracket ensures phi = 0 whenever F le 0.
-        ! ------------------------------------------------------------------ (2)
-        overstress = max(zero, FM / syld) ! <F/syld>  (dimensionless)
-        phi_F      = (one / eta) * overstress**vp_exp
-        ! write(*,*) "phi_F =", phi_F, ", overstress =", overstress, ", FM = ", FM
-        ! ------------------------------------------------------------------ (3)
-        ! Viscoplastic strain increment  deltaeps_vp = deltat * phi(F) * gradg
-        ! ------------------------------------------------------------------ (3)
-        dEps_vp(0:5) = dt * phi_F * gradF(0:5)
-
-        ! ------------------------------------------------------------------ (4)
-        ! Elastic stress update with the visco-plastic part removed:
-        !    delta sigma= DEL : (deltaeps - deltaeps_vp)
-        ! ------------------------------------------------------------------ (4)
         call stiff_matrix(lambda, mu, DEL)
-        dstress(0:5) = matmul(DEL, dEps(0:5) - dEps_vp(0:5))
-        stress(0:5)  = stress(0:5) + dstress(0:5)
+        stress(0:5) = stress(0:5) + matmul(DEL, dEps(0:5))
+
+        ! Nothing to do when the law is disabled (syld <= 0 flags a purely
+        ! elastic material) or when the viscosity is not usable.
+        if (syld <= zero .or. eta <= zero .or. dt <= zero) return
+
+        ! ------------------------------------------------------------------ (2)
+        ! Trial relative stress and frozen flow direction.
+        ! ------------------------------------------------------------------ (2)
+        call tensor_deviator(stress, strial)
+        xitrial(0:5) = strial(0:5) - center(0:5)
+        call tau_mises(xitrial, tau_tr)
+
+        Ftrial = tau_tr - syld - radius
+
+        ! ------------------------------------------------------------------ (3)
+        ! Elastic step: the Macaulay bracket vanishes at the trial state and,
+        ! because F(dp) decreases with dp, at every admissible state.
+        ! ------------------------------------------------------------------ (3)
+        if (Ftrial <= zero) return
+        if (tau_tr <= zero) return
+
+        udir(0:5)  = xitrial(0:5)/tau_tr
+        gradG(0:5) = three*half*Avector(0:5)*udir(0:5)   ! eq_strain_norm = 1
+        call mises_dot(center, udir, Xu)
+
+        ! Nonlinear kinematic modulus of Lemaitre-Chaboche, frozen at the
+        ! start-of-step plastic strain exactly as hardening_increments does
+        ! (PHI == 1 for the current PSI = 1, OMEGA = 0 parameter set).
+        PlastM = sqrt(two/three*dot_product(pstrain,pstrain))
+        PHI    = one+(PSI-one)*exp(-OMEGA*PlastM)
+        Ckeff  = PHI*Ckin
+
+        ! ------------------------------------------------------------------ (4)
+        ! Bracket the root.  r(0) = -dt/eta*<F_tr/syld>**N < 0 and, since
+        ! tau(dp) <= tau_tr - 3*mu*dp and R(dp) >= R_n, F(F_tr/(3*mu)) <= 0
+        ! hence r(F_tr/(3*mu)) > 0.  The loop guards the corner case
+        ! kkin*Xu > Ckin, where tau(dp) may decay slower than 3*mu*dp.
+        ! ------------------------------------------------------------------ (4)
+        dplo    = zero
+        dphi    = Ftrial/(three*mu)
+        dpscale = dphi
+        do it = 1, 60
+            den  = one + dphi*kkin
+            denR = one + dphi*biso
+            Fvp  = tau_tr - three*mu*dphi + dphi*(kkin*Xu - Ckeff)/den &
+                 - syld - (radius + dphi*biso*Rinf)/denR
+            if (Fvp <= zero) exit
+            res = dphi - dt*(one/eta)*(Fvp/syld)**vp_exp
+            if (res >= zero) exit
+            dphi = two*dphi
+        end do
+
+        ! Explicit (forward-Euler) value as initial guess, clipped to the
+        ! bracket: it is the exact answer in the dt -> 0 limit.
+        dp = dt*(one/eta)*(Ftrial/syld)**vp_exp
+        dp = max(dplo, min(dp, dphi))
+
+        do it = 1, VP_MAXIT
+            den  = one + dp*kkin
+            denR = one + dp*biso
+            Fvp  = tau_tr - three*mu*dp + dp*(kkin*Xu - Ckeff)/den &
+                 - syld - (radius + dp*biso*Rinf)/denR
+
+            if (Fvp > zero) then
+                res  = dp - dt*(one/eta)*(Fvp/syld)**vp_exp
+                dFvp = -three*mu + (kkin*Xu - Ckeff)/den**2 &
+                     - biso*(Rinf - radius)/denR**2
+                dres = one - dt*(vp_exp/(eta*syld))*(Fvp/syld)**(vp_exp-one)*dFvp
+            else
+                ! Beyond the root: the bracket vanishes and r(dp) = dp.
+                res  = dp
+                dres = one
+            end if
+
+            ! Keep the bracket around the root (r is strictly increasing).
+            if (res > zero) then
+                dphi = dp
+            else
+                dplo = dp
+            end if
+
+            if (abs(res) <= VPTOL*dpscale) exit
+            if (dphi - dplo <= VPTOL*dpscale) exit
+
+            ! Newton step, bisected whenever it leaves the bracket.
+            dpnew = dp - res/dres
+            if (dpnew <= dplo .or. dpnew >= dphi) dpnew = half*(dplo + dphi)
+            dp = dpnew
+        end do
+
+        dp = max(zero, dp)
 
         ! ------------------------------------------------------------------ (5)
-        ! Hardening increments (same evolution laws as ep_integration).
-        ! The scalar multiplier here is  deltat * phi(F)  instead of dPlast.
+        ! Close the state with the converged multiplier.
         ! ------------------------------------------------------------------ (5)
-        if (phi_F > zero) then
-            call hardening_increments(stress, radius, center, syld, &
-                biso, Rinf, Ckin, kkin, dradius, dcenter, pstrain)
-            radius        = radius       + dt * phi_F * dradius
-            center(0:5)   = center(0:5)  + dt * phi_F * dcenter(0:5)
-            
-        end if
-        pstrain(0:5)  = pstrain(0:5) + dEps_vp(0:5)
+        den  = one + dp*kkin
+        denR = one + dp*biso
+
+        dEps_vp(0:5) = dp*gradG(0:5)
+        stress(0:5)  = stress(0:5) - matmul(DEL, dEps_vp(0:5))
+        center(0:5)  = (center(0:5) + dp*Ckeff*udir(0:5))/den
+        radius       = (radius + dp*biso*Rinf)/denR
+        pstrain(0:5) = pstrain(0:5) + dEps_vp(0:5)
+
         return
 
     end subroutine check_viscoplasticity
 
-!=========================================================================
-    ! VISCOELASTOPLASTIC DI PRISCO – NOVA – LANIER (1993) MODEL
+    !****************************************************************************
+    ! CHECK VISCOPLASTICITY, EXPLICIT VARIANT  (reference only)
     !
-    ! Combines the Nova–Wood (1979) yield surface with mixed isotropic–
+    ! Forward-Euler integration of the same Perzyna flow rule: phi and the
+    ! flow direction are both evaluated at the start-of-step state.  Kept for
+    ! verification against check_viscoplasticity in the small-dt regime, and
+    ! NOT meant for production runs -- see the stability bound quoted in the
+    ! header of check_viscoplasticity.
+    !
+    ! Unlike the original draft, the hardening increments are evaluated at the
+    ! start-of-step stress, i.e. at the same state as gradF, so the scheme is
+    ! a consistent first-order explicit step for every internal variable.
+    !****************************************************************************
+
+    subroutine check_viscoplasticity_expl(dEps, stress, center, radius, &
+        pstrain, syld, eta, vp_exp, biso, Rinf, Ckin, kkin, lambda, &
+        mu, dt)
+
+        implicit none
+
+        ! ---- intent IN ---------------------------------------------------------
+        real(fpp),                 intent(in)    :: syld, eta, vp_exp
+        real(fpp),                 intent(in)    :: biso, Rinf, Ckin, kkin
+        real(fpp),                 intent(in)    :: lambda, mu, dt
+        real(fpp), dimension(0:5), intent(in)    :: dEps
+
+        ! ---- intent INOUT ------------------------------------------------------
+        real(fpp), dimension(0:5), intent(inout) :: stress, center, pstrain
+        real(fpp),                 intent(inout) :: radius
+
+        ! ---- local -------------------------------------------------------------
+        real(fpp), dimension(0:5)     :: dEps_vp, gradF, dcenter
+        real(fpp), dimension(0:5,0:5) :: DEL
+        real(fpp)                     :: FM, phi_F, dradius, overstress, dplast
+
+        call stiff_matrix(lambda, mu, DEL)
+
+        if (syld <= zero .or. eta <= zero) then
+            stress(0:5) = stress(0:5) + matmul(DEL, dEps(0:5))
+            return
+        end if
+
+        ! Yield function and flow direction at the start-of-step state.
+        call mises_yld_locus(stress, center, radius, syld, FM, gradF)
+
+        ! Perzyna kernel  phi(F) = (1/eta) * <F/syld>**N
+        overstress = max(zero, FM/syld)
+        phi_F      = (one/eta)*overstress**vp_exp
+        dplast     = dt*phi_F
+
+        ! Viscoplastic strain increment  dEps_vp = dt * phi(F) * gradF
+        dEps_vp(0:5) = dplast*gradF(0:5)
+
+        ! Hardening increments, evaluated BEFORE the stress is advanced so
+        ! that every rate is taken at the same state as gradF.
+        if (dplast > zero) then
+            call hardening_increments(stress, radius, center, syld, &
+                biso, Rinf, Ckin, kkin, dradius, dcenter, pstrain)
+        else
+            dradius    = zero
+            dcenter    = zero
+        end if
+
+        ! Elastic stress update with the viscoplastic part removed.
+        stress(0:5) = stress(0:5) + matmul(DEL, dEps(0:5) - dEps_vp(0:5))
+
+        radius       = radius + dplast*dradius
+        center(0:5)  = center(0:5) + dplast*dcenter(0:5)
+        pstrain(0:5) = pstrain(0:5) + dEps_vp(0:5)
+
+        return
+
+    end subroutine check_viscoplasticity_expl
+
+
+    !=========================================================================
+    ! VISCO-ELASTO-PLASTIC DI PRISCO - NOVA - LANIER (1993) MODEL
+    !
+    ! Combines the Nova-Wood (1979) yield surface with mixed isotropic-
     ! kinematic hardening (Di Prisco, Nova & Lanier 1993) and the Perzyna
     ! (1963) overstress viscoplastic kernel.
     !
-    ! Reference:
-    !   di Prisco C., Nova R., Lanier J. (1993). A mixed isotropic–kinematic
+    ! STATUS: complete and self-consistent, but not yet wired into
+    ! calcul_forces_solid_nl.inc, which still drives the Mises law through
+    ! check_viscoplasticity.  Enabling it needs the extra state variables
+    ! (pc) and parameters (bigM, bigMg, cp, C_af, k_af) in domain_solid.
+    !
+    ! References
+    !   di Prisco C., Nova R., Lanier J. (1993). A mixed isotropic-kinematic
     !   hardening constitutive law for sand. In: Kolymbas D. (ed.) Modern
-    !   Approaches to Plasticity, Elsevier, pp. 83–124.
+    !   Approaches to Plasticity, Elsevier, pp. 83-124.
     !   Perzyna P. (1963). The constitutive equations for rate sensitive
-    !   plastic materials. Q. Appl. Math. 20(4), 321–332.
+    !   plastic materials. Q. Appl. Math. 20(4), 321-332.
     !
     ! -----------------------------------------------------------------------
-    ! YIELD SURFACE  (Nova–Wood, translated stress space)
+    ! YIELD SURFACE  (Nova-Wood, translated stress space)
     !
-    !   F(stress, alpha, p_c) = q***2 / M**2 + p* * (p* - p_c)
+    !   F(sigma, alpha, pc) = qstar**2/bigM**2 + pstar*(pstar - pc)
     !
-    ! where:
-    !   stress*  = stress - alpha          back-stress shifted stress
-    !   p*  = -tr(stress*) / 3    mean effective stress (compression positive)
-    !   q*  = √(3*J₂(s*))   Mises deviator of stress*
-    !   p_c = preconsolidation pressure  (isotropic hardening variable)
-    !   M   = slope of critical state line in (p',q) space
+    !   sigmastar = sigma - alpha      back-stress shifted stress
+    !   pstar     = -tr(sigmastar)/3   mean effective stress (compression +)
+    !   qstar     = sqrt(3*J2(devstar))
+    !   pc        = preconsolidation pressure (isotropic hardening variable)
+    !   bigM      = slope of the critical state line in the (p,q) plane
     !
     ! -----------------------------------------------------------------------
     ! PLASTIC POTENTIAL  (non-associated, Nova 1977 stress-dilatancy)
     !
-    !   G = q***2 / Mg**2 + p* * (p* - p_cg)
+    !   G = qstar**2/bigMg**2 + pstar*(pstar - pcg),   pcg from G = 0
     !
-    ! Same elliptic shape as F but with slope Mg <= M.
-    ! p_cg is defined implicitly so G passes through the current stress:
-    !   p_cg = p* + q***2 / (Mg**2 * p*)
-    ! Setting Mg = M recovers associated flow.
-    !
-    ! -----------------------------------------------------------------------
-    ! PERZYNA OVERSTRESS KERNEL
-    !
-    !   phi(F) = (1/eta) * ⟨F / p_c**2⟩**N
-    !
-    ! where:
-    !   ⟨x⟩ = max(0, x)     Macaulay bracket
-    !   eta    = viscosity parameter  [s * Pa**(2N-2)]  (time unit: seconds)
-    !   N    = Perzyna exponent     (dimensionless, >= 1)
-    !   p_c**2 = normalisation by the squared surface size (dimensional consistency:
-    !          F has units Pa**2, so F/p_c**2 is dimensionless)
-    !
-    ! When F <= 0 the bracket vanishes => phi = 0 => purely elastic response.
-    ! No yield-surface intersection search is needed.
+    ! Same elliptic shape as F with slope bigMg <= bigM; bigMg = bigM
+    ! recovers associated flow.  The volumetric part of dG/dsigma changes
+    ! sign at etastar = qstar/pstar = bigMg: contractant below, dilatant
+    ! above, which is the Nova stress-dilatancy rule.
     !
     ! -----------------------------------------------------------------------
-    ! VISCOPLASTIC STRAIN RATE
+    ! PERZYNA KERNEL AND FLOW RULE
     !
-    !   epṡ_vp = phi(F) * dG/dstress
+    !   phi(F) = (1/eta) * <F/pc**2>**N
+    !   d(eps_vp)/dt = phi(F) * nflow,   nflow = gradG/eq_strain_norm(gradG)
     !
-    ! Integrated over time step deltat (explicit Euler):
-    !   deltaeps_vp = deltat * phi(F) * dG/dstress
-    !
-    ! -----------------------------------------------------------------------
-    ! STRESS UPDATE
-    !
-    !   deltastress = D_el : (deltaeps - deltaeps_vp)
-    !
-    ! where D_el is the constant isotropic elastic stiffness (Lame).
+    ! F has units of Pa**2 and so does pc**2, so <F/pc**2> is dimensionless.
+    ! gradG, in contrast, carries units of Pa (F is quadratic in stress), so
+    ! it CANNOT be used as the flow direction directly: eta would have to
+    ! absorb a stress unit.  Normalising gradG to unit equivalent strain
+    ! norm makes phi the equivalent viscoplastic strain rate and leaves eta
+    ! in seconds, exactly as in the Mises law above.
     !
     ! -----------------------------------------------------------------------
-    ! HARDENING EVOLUTION  (scaled by deltat * phi(F) instead of dlambda)
+    ! HARDENING EVOLUTION  (per unit of the multiplier dp = dt*phi)
     !
-    !   Isotropic (volumetric compression law):
-    !     deltap_c = (p_c / c_p) * deltaeps_vp_vol
-    !          = (p_c / c_p) * (-Mvector * dG/dstress) * deltat * phi(F)
-    !     where c_p = (lambda_c - kappa)/(1+e_0)  plastic compressibility
+    !   Isotropic (Nova-Wood compression law)
+    !     dpc = (pc/cp)*(-nflow:Mvector),  cp = (lambda_c - kappa)/(1 + e_0)
+    !     Compression of G (negative trace) therefore grows pc.
     !
-    !   Kinematic (Armstrong–Frederick recall):
-    !     deltaalpha = C_af * [2/3 * A1vector * dG/dstress - k_af * alpha] * deltat * phi(F)
-    !     Saturates at alpha_inf = C_af / k_af
-    !
-    ! -----------------------------------------------------------------------
-    ! PARAMETERS
-    !   M      : CSL slope in (p',q)  ≈ 6sinphi/(3-sinphi)
-    !   Mg     : plastic potential slope  (Mg <= M)
-    !   c_p    : plastic compressibility  = (lambda_c - kappa)/(1+e_0)
-    !   C_af   : A-F kinematic modulus
-    !   k_af   : A-F recall parameter   (alpha_inf = C_af/k_af)
-    !   eta    : Perzyna viscosity  [s * Pa**(2N-2)]
-    !   vp_exp : Perzyna exponent N
-    !   lambda, mu : elastic Lame constants
+    !   Kinematic (Armstrong-Frederick recall)
+    !     dalpha = C_af*(2/3*A1vector*nflow - k_af*alpha)
+    !     Saturates at |alpha| = C_af/k_af.
     !
     ! -----------------------------------------------------------------------
     ! SIGN CONVENTION
-    !   Compression positive for p', p_c.
-    !   stress(0:5) = [stress₁₁, stress₂₂, stress₃₃, stress₁₂, stress₁₃, stress₂₃]  (Voigt, tension +).
-    !   p* = -dot(stress*, Mvector)/3   with Mvector = [1,1,1,0,0,0].
+    !   Compression positive for pstar and pc.
+    !   sigma(0:5) = [s11,s22,s33,s12,s13,s23] (Voigt, tension +),
+    !   pstar = -dot(sigmastar,Mvector)/3 with Mvector = [1,1,1,0,0,0].
     !=========================================================================
-
 
     !*************************************************************************
     ! NOVA-WOOD STRESS INVARIANTS IN TRANSLATED SPACE
     !
-    ! Computes the stress invariants of the shifted stress stress* = stress - alpha:
-    !   p*      mean effective stress (compression +)
-    !   q*      Mises equivalent deviator
-    !   eta*      stress ratio q*/p*
+    ! Invariants of the shifted stress sigmastar = sigma - alpha:
+    !   pstar    mean effective stress (compression +)
+    !   qstar    Mises equivalent deviator
+    !   etastar  stress ratio qstar/pstar
     !
-    ! A small pressure floor avoids division by zero when p* => 0.
+    ! The pressure floor keeps etastar and pcg finite as pstar -> 0.  It is
+    ! taken relative to the local stress level rather than as an absolute
+    ! value, so the routine behaves identically in Pa, kPa or MPa.
     !*************************************************************************
 
     subroutine nova_wood_invariants(stress, alpha, pstar, qstar, etastar)
 
         implicit none
+        ! intent IN
         real(fpp), dimension(0:5), intent(in)  :: stress, alpha
+        ! intent OUT
         real(fpp),                 intent(out) :: pstar, qstar, etastar
         !
         real(fpp), dimension(0:5) :: sstar, devstar
         real(fpp)                 :: pmin
 
-        ! Translated stress  stress* = stress - alpha
+        ! Translated stress  sigmastar = sigma - alpha
         sstar(0:5) = stress(0:5) - alpha(0:5)
 
         ! Mean effective stress (compression positive)
-        pstar = -dot_product(sstar, Mvector) / three
+        pstar = -dot_product(sstar,Mvector)/three
 
-        ! Pressure floor: avoid p* = 0 singularity in stress-ratio and pcg
-        pmin  = 1.0D-6 * max(abs(pstar), one)
-        pstar = sign(max(abs(pstar), pmin), pstar)
+        ! Deviatoric part of sigmastar, then its Mises norm
+        call tensor_deviator(sstar,devstar)
+        call tau_mises(devstar,qstar)
+        qstar = max(qstar,zero)
 
-        ! Deviatoric part of stress*, then Mises norm
-        call tensor_deviator(sstar, devstar)
-        call tau_mises(devstar, qstar)
-        qstar = max(qstar, zero)
+        ! Pressure floor, relative to the local stress scale
+        pmin  = 1.0D-9*max(abs(pstar),qstar,one)
+        pstar = sign(max(abs(pstar),pmin),pstar)
 
         ! Stress ratio
-        etastar = qstar / pstar
+        etastar = qstar/pstar
 
         return
 
     end subroutine nova_wood_invariants
 
-
     !*************************************************************************
     ! NOVA-WOOD YIELD FUNCTION AND GRADIENT
     !
-    !   F = q***2 / M**2 + p*(p* - p_c)
+    !   F = qstar**2/bigM**2 + pstar*(pstar - pc)
     !
-    ! Gradient in Voigt notation:
-    !   dF/dstress_i = (3/M**2) * Avector_i * s*_i
-    !             - (2p* - p_c)/3 * Mvector_i
+    !   dF/dsigma_i = (3/bigM**2)*Avector_i*devstar_i
+    !               - ((2*pstar - pc)/3)*Mvector_i
     !
-    ! Derivation:
-    !   dF/dq* * dq*/dstress = (2q*/M**2) * (3/2 * Avector * s* / q*)
-    !                    = (3/M**2) * Avector * s*
-    !   dF/dp* * dp*/dstress = (2p*-p_c) * (-Mvector/3)
+    ! from  dF/dqstar * dqstar/dsigma = (2*qstar/bigM**2)
+    !                                 * (3/2*Avector*devstar/qstar)
+    ! and   dF/dpstar * dpstar/dsigma = (2*pstar - pc)*(-Mvector/3).
     !*************************************************************************
 
     subroutine nova_wood_yld_locus(stress, alpha, pc, bigM, FM, gradF)
 
         implicit none
+        ! intent IN
         real(fpp), dimension(0:5), intent(in)  :: stress, alpha
         real(fpp),                 intent(in)  :: pc, bigM
+        ! intent OUT
         real(fpp),                 intent(out) :: FM
         real(fpp), dimension(0:5), intent(out) :: gradF
         !
@@ -497,41 +743,40 @@ contains
         call nova_wood_invariants(stress, alpha, pstar, qstar, etastar)
 
         sstar(0:5) = stress(0:5) - alpha(0:5)
-        call tensor_deviator(sstar, devstar)
+        call tensor_deviator(sstar,devstar)
 
-        ! Yield function value
-        FM = qstar**2 / bigM**2 + pstar * (pstar - pc)
+        FM = qstar**2/bigM**2 + pstar*(pstar - pc)
 
-        ! Gradient  dF/dstress
-        gradF(0:5) = (three / bigM**2) * Avector(0:5) * devstar(0:5) &
-                   - ((two*pstar - pc) / three) * Mvector(0:5)
+        gradF(0:5) = (three/bigM**2)*Avector(0:5)*devstar(0:5) &
+                   - ((two*pstar - pc)/three)*Mvector(0:5)
 
         return
 
     end subroutine nova_wood_yld_locus
 
-
     !*************************************************************************
     ! NOVA-WOOD PLASTIC POTENTIAL AND GRADIENT  (non-associated)
     !
-    !   G = q***2 / Mg**2 + p*(p* - p_cg)
+    !   G = qstar**2/bigMg**2 + pstar*(pstar - pcg)
     !
-    ! p_cg is the implicit size of G at the current stress point:
-    !   p_cg = p* + q***2 / (Mg**2 * p*)
-    !   (obtained by imposing G = 0 at current stress)
+    ! pcg is the size of G through the current stress, from G = 0:
+    !   pcg = pstar + qstar**2/(bigMg**2*pstar)
     !
-    ! Gradient:
-    !   dG/dstress_i = (3/Mg**2) * Avector_i * s*_i
-    !             - (2p* - p_cg)/3 * Mvector_i
+    !   dG/dsigma_i = (3/bigMg**2)*Avector_i*devstar_i
+    !               - ((2*pstar - pcg)/3)*Mvector_i
     !
-    ! When Mg = M: p_cg = p_c and dG/dstress = dF/dstress  (associated flow).
+    ! With that pcg, 2*pstar - pcg = pstar*(1 - (etastar/bigMg)**2), so the
+    ! volumetric flow is contractant for etastar < bigMg and dilatant above.
+    ! bigMg = bigM gives pcg = pc and dG/dsigma = dF/dsigma.
     !*************************************************************************
 
     subroutine nova_wood_potential(stress, alpha, bigMg, gradG, pcg)
 
         implicit none
+        ! intent IN
         real(fpp), dimension(0:5), intent(in)  :: stress, alpha
         real(fpp),                 intent(in)  :: bigMg
+        ! intent OUT
         real(fpp), dimension(0:5), intent(out) :: gradG
         real(fpp),                 intent(out) :: pcg
         !
@@ -541,101 +786,100 @@ contains
         call nova_wood_invariants(stress, alpha, pstar, qstar, etastar)
 
         sstar(0:5) = stress(0:5) - alpha(0:5)
-        call tensor_deviator(sstar, devstar)
+        call tensor_deviator(sstar,devstar)
 
-        ! Implicit size of G passing through current stress
-        pcg = pstar + qstar**2 / (bigMg**2 * pstar)
+        ! Size of G through the current stress point
+        pcg = pstar + qstar**2/(bigMg**2*pstar)
 
-        ! Gradient  dG/dstress
-        gradG(0:5) = (three / bigMg**2) * Avector(0:5) * devstar(0:5) &
-                   - ((two*pstar - pcg) / three) * Mvector(0:5)
+        gradG(0:5) = (three/bigMg**2)*Avector(0:5)*devstar(0:5) &
+                   - ((two*pstar - pcg)/three)*Mvector(0:5)
 
         return
 
     end subroutine nova_wood_potential
 
-
     !*************************************************************************
-    ! NOVA-WOOD HARDENING INCREMENTS  (unit increments per unit multiplier)
+    ! NOVA-WOOD HARDENING RATES
     !
-    ! Returns the hardening rates per unit of the viscoplastic multiplier
-    ! (dt * phi(F)) -- identical in form to those used in the rate-independent
-    ! model but applied here as dt*phi(F) rather than dlambda.
+    ! Rates per unit of the viscoplastic multiplier dp = dt*phi(F), so the
+    ! caller only has to multiply by dp.  nflow must be the NORMALISED flow
+    ! direction, the same one used to build dEps_vp, otherwise the hardening
+    ! and the plastic strain would be scaled differently.
     !
-    ! Isotropic (Nova–Wood compression law):
-    !   dp_c = (p_c / c_p) * deps_vp_vol
-    !        = (p_c / c_p) * (-Mvector * dG/dstress)
-    !   Sign: volumetric compression of G (negative trace) => p_c increases.
-    !
-    ! Kinematic (Armstrong–Frederick):
-    !   dalpha = C_af * [2/3 * A1vector * dG/dstress - k_af * alpha]
-    !   Saturates at alpha_inf = C_af / k_af.
+    !   dpc    = (pc/cp)*(-nflow:Mvector)
+    !   dalpha = C_af*(2/3*A1vector*nflow - k_af*alpha)
     !*************************************************************************
 
-    subroutine nova_wood_hardening(gradG, alpha, pc, cp, C_af, k_af, &
-                                    dpc, dalpha)
+    subroutine nova_wood_hardening(nflow, alpha, pc, cp, C_af, k_af, &
+                                   dpc, dalpha)
 
         implicit none
-        real(fpp), dimension(0:5), intent(in)  :: gradG, alpha
+        ! intent IN
+        real(fpp), dimension(0:5), intent(in)  :: nflow, alpha
         real(fpp),                 intent(in)  :: pc, cp, C_af, k_af
+        ! intent OUT
         real(fpp),                 intent(out) :: dpc
         real(fpp), dimension(0:5), intent(out) :: dalpha
         !
         real(fpp) :: deps_vp_vol
 
-        ! Plastic volumetric strain rate (compression positive => positive dpc)
-        deps_vp_vol = -dot_product(gradG, Mvector)
+        ! Viscoplastic volumetric strain rate, compression positive
+        deps_vp_vol = -dot_product(nflow,Mvector)
 
-        ! Isotropic hardening
-        dpc = (pc / cp) * deps_vp_vol
+        ! Isotropic hardening (Nova-Wood compression law)
+        dpc = (pc/cp)*deps_vp_vol
 
-        ! Kinematic hardening (Armstrong–Frederick)
-        dalpha(0:5) = C_af * ((two/three) * A1vector(0:5) * gradG(0:5) &
-                              - k_af * alpha(0:5))
+        ! Kinematic hardening (Armstrong-Frederick)
+        dalpha(0:5) = C_af*((two/three)*A1vector(0:5)*nflow(0:5) &
+                            - k_af*alpha(0:5))
 
         return
 
     end subroutine nova_wood_hardening
 
-
     !*************************************************************************
     ! CHECK NOVA-WOOD VISCOPLASTICITY  (entry point)
     !
-    ! Viscoelastoplastic update following Perzyna (1963) overstress theory
-    ! with the Nova–Wood yield surface and non-associated flow rule.
+    ! Perzyna overstress update on the Nova-Wood surface with non-associated
+    ! flow, integrated with sub-cycled forward Euler.
     !
-    ! Algorithm (one-pass, no iteration required):
-    !   (1) Evaluate F(stress, alpha, p_c) and dF/dstress
-    !   (2) Compute Perzyna kernel  phi = (1/eta)*⟨F/p_c**2⟩**N
-    !   (3) Compute flow direction  dG/dstress  (non-associated)
-    !   (4) Viscoplastic strain increment  deltaeps_vp = deltat * phi * dG/dstress
-    !   (5) Elastic stress update  deltastress = D_el:(deltaeps - deltaeps_vp)
-    !   (6) Update hardening variables  p_c, alpha  (scaled by deltat * phi)
+    ! A closed-form implicit step like the one used for the Mises law is not
+    ! available here: the potential is non-associated and both hardening
+    ! variables feed back on F through pstar, so the frozen-direction
+    ! radial-return algebra does not close.  The overstress relaxation is
+    ! still stiff, with local rate
     !
-    ! When F <= 0: phi = 0 => deltaeps_vp = 0 => purely elastic step.
-    ! No yield-surface intersection search, no drift correction.
+    !    d(3*mu*phi)/dF ~ H*N*phi/F ,  H = gradF : DEL : nflow
+    !
+    ! so the step is split into nsub forward-Euler substeps with
+    !
+    !    nsub = ceil(dt*H*N*phi/F)   clamped to [1, NW_MAXSUB]
+    !
+    ! which keeps each substep inside the explicit stability limit for the
+    ! usual loading rates.  The clamp is reported through nsub_used so the
+    ! caller can detect the (rare) saturated case.
     !
     ! Arguments
     ! ---------
-    !   dEps(0:5)   : total strain increment
-    !   stress(0:5) : Cauchy stress at start of step, updated on exit
-    !   alpha(0:5)  : back-stress tensor, updated on exit
-    !   pc          : preconsolidation pressure, updated on exit
-    !   pstrain(0:5): accumulated viscoplastic strain tensor, updated on exit
-    !   bigM        : CSL slope (yield surface)
-    !   bigMg       : plastic potential slope (Mg <= M; Mg = M => associated)
-    !   cp          : plastic compressibility  = (lambda_c - kappa)/(1 + e_0)
-    !   C_af        : Armstrong–Frederick kinematic modulus
-    !   k_af        : Armstrong–Frederick recall parameter
-    !   eta         : Perzyna viscosity  [s * Pa**(2N-2)]
-    !   vp_exp      : Perzyna exponent N  (>= 1)
-    !   lambda, mu  : elastic Lame constants
-    !   dt          : time step size  [s]
+    !   dEps(0:5)    : total strain increment
+    !   stress(0:5)  : Cauchy stress at start of step, updated on exit
+    !   alpha(0:5)   : back-stress tensor, updated on exit
+    !   pc           : preconsolidation pressure, updated on exit
+    !   pstrain(0:5) : accumulated viscoplastic strain, updated on exit
+    !   bigM         : CSL slope of the yield surface
+    !   bigMg        : plastic potential slope (bigMg <= bigM)
+    !   cp           : plastic compressibility (lambda_c - kappa)/(1 + e_0)
+    !   C_af, k_af   : Armstrong-Frederick modulus and recall parameter
+    !   eta          : Perzyna viscosity [s]
+    !   vp_exp       : Perzyna exponent N (>= 1)
+    !   lambda, mu   : elastic Lame constants
+    !   dt           : time-step size [s]
+    !   nsub_used    : number of substeps actually taken (out, optional)
     !*************************************************************************
 
     subroutine check_nw_viscoplastic(dEps, stress, alpha, pc, pstrain, &
-                                      bigM, bigMg, cp, C_af, k_af,     &
-                                      eta, vp_exp, lambda, mu, dt)
+                                     bigM, bigMg, cp, C_af, k_af,      &
+                                     eta, vp_exp, lambda, mu, dt, nsub_used)
 
         implicit none
 
@@ -650,68 +894,87 @@ contains
         real(fpp), dimension(0:5), intent(inout) :: stress, alpha, pstrain
         real(fpp),                 intent(inout) :: pc
 
+        ! ---- intent OUT --------------------------------------------------------
+        integer, optional,         intent(out)   :: nsub_used
+
         ! ---- local -------------------------------------------------------------
         real(fpp), dimension(0:5,0:5) :: DEL
-        real(fpp), dimension(0:5)     :: gradF, gradG, dEps_vp, dstress, dalpha
-        real(fpp)                     :: FM, phi_F, pcg, dpc
-        real(fpp)                     :: overstress, pc2
+        real(fpp), dimension(0:5)     :: gradF, gradG, nflow, dEps_vp
+        real(fpp), dimension(0:5)     :: dEps_sub, dalpha
+        real(fpp)                     :: FM, phi_F, pcg, dpc, gnorm
+        real(fpp)                     :: overstress, pc2, Hstiff, dtsub, stiffrate
+        integer                       :: isub, nsub
+        integer, parameter            :: NW_MAXSUB = 1000
 
-        ! ------------------------------------------------------------------ (1)
-        ! Yield function F and gradient dF/dstress in translated stress space.
-        ! ------------------------------------------------------------------ (1)
-        call nova_wood_yld_locus(stress, alpha, pc, bigM, FM, gradF)
-
-        ! ------------------------------------------------------------------ (2)
-        ! Perzyna kernel  phi(F) = (1/eta) * ⟨F / p_c**2⟩**N
-        !
-        ! Normalisation: F has units [Pa**2], p_c**2 has units [Pa**2].
-        ! The ratio F/p_c**2 is dimensionless -- correct for any N.
-        ! The Macaulay bracket max(0,*) ensures phi = 0 when F <= 0,
-        ! so no explicit yield-surface check is required.
-        ! ------------------------------------------------------------------ (2)
-        pc2        = max(pc * pc, 1.0D-20)   ! avoid division by zero
-        overstress = max(zero, FM / pc2)      ! max(0, F / p_c**2) dimensionless
-        phi_F      = (one / eta) * overstress**vp_exp
-
-        ! ------------------------------------------------------------------ (3)
-        ! Flow direction  dG/dstress  (non-associated Nova–Wood potential).
-        ! pcg is the implicit size of G at the current stress (returned for
-        ! information; not used further).
-        ! ------------------------------------------------------------------ (3)
-        call nova_wood_potential(stress, alpha, bigMg, gradG, pcg)
-
-        ! ------------------------------------------------------------------ (4)
-        ! Viscoplastic strain increment  deltaeps_vp = deltat * phi(F) * dG/dstress
-        ! ------------------------------------------------------------------ (4)
-        dEps_vp(0:5) = dt * phi_F * gradG(0:5)
-
-        ! ------------------------------------------------------------------ (5)
-        ! Elastic stress update with viscoplastic part subtracted:
-        !   deltastress = D_el : (deltaeps - deltaeps_vp)
-        ! ------------------------------------------------------------------ (5)
         call stiff_matrix(lambda, mu, DEL)
-        dstress(0:5) = matmul(DEL, dEps(0:5) - dEps_vp(0:5))
-        stress(0:5)  = stress(0:5) + dstress(0:5)
 
-        ! ------------------------------------------------------------------ (6)
-        ! Hardening variable updates scaled by  deltat * phi(F).
-        !
-        ! nova_wood_hardening returns unit increments per unit multiplier:
-        !   dpc    = (pc/cp) * (-Mvector * gradG)
-        !   dalpha = C_af * (2/3 * A1vector * gradG - k_af * alpha)
-        !
-        ! These are then multiplied by the actual multiplier  deltat * phi(F).
-        ! The branch on phi_F > 0 is not strictly necessary (multiplying
-        ! zero gives zero) but avoids calling hardening_increments when
-        ! the step is purely elastic, keeping diagnostics clean.
-        ! ------------------------------------------------------------------ (6)
-        if (phi_F > zero) then
-            call nova_wood_hardening(gradG, alpha, pc, cp, C_af, k_af, &
-                                      dpc, dalpha)
-            pc           = pc          + dt * phi_F * dpc
-            alpha(0:5)   = alpha(0:5)  + dt * phi_F * dalpha(0:5)
-            pstrain(0:5) = pstrain(0:5)+ dEps_vp(0:5)
-        end if
+        ! Disabled law: plain elastic increment.
+        if (pc <= zero .or. eta <= zero .or. cp <= zero .or. dt <= zero) then
+            stress(0:5) = stress(0:5) + matmul(DEL, dEps(0:5))
+            if (present(nsub_used)) nsub_used = 0
+            return
+        endif
+
+        ! ------------------------------------------------------------------ (1)
+        ! Substep count from the stiffness of the overstress relaxation at
+        ! the start-of-step state.
+        ! ------------------------------------------------------------------ (1)
+        nsub = 1
+        call nova_wood_yld_locus(stress, alpha, pc, bigM, FM, gradF)
+        if (FM > zero) then
+            pc2        = max(pc*pc,tiny(pc2))
+            overstress = FM/pc2
+            phi_F      = (one/eta)*overstress**vp_exp
+            call nova_wood_potential(stress, alpha, bigMg, gradG, pcg)
+            call eq_strain_norm(gradG,gnorm)
+            if (gnorm > zero) then
+                nflow(0:5) = gradG(0:5)/gnorm
+                Hstiff     = dot_product(gradF,matmul(DEL,nflow))
+                stiffrate  = abs(Hstiff)*vp_exp*phi_F/FM
+                nsub       = max(1,min(NW_MAXSUB,int(dt*stiffrate)+1))
+            endif
+        endif
+        if (present(nsub_used)) nsub_used = nsub
+
+        dtsub        = dt/real(nsub,fpp)
+        dEps_sub(0:5) = dEps(0:5)/real(nsub,fpp)
+
+        ! ------------------------------------------------------------------ (2)
+        ! Sub-cycled forward Euler.
+        ! ------------------------------------------------------------------ (2)
+        do isub = 1, nsub
+
+            call nova_wood_yld_locus(stress, alpha, pc, bigM, FM, gradF)
+
+            ! Perzyna kernel, normalised by the squared surface size so that
+            ! <F/pc**2> is dimensionless for any exponent.
+            pc2        = max(pc*pc,tiny(pc2))
+            overstress = max(zero, FM/pc2)
+            phi_F      = (one/eta)*overstress**vp_exp
+
+            dEps_vp(0:5) = zero
+            if (phi_F > zero) then
+                ! Non-associated flow direction, normalised to unit
+                ! equivalent strain so that phi is a strain rate.
+                call nova_wood_potential(stress, alpha, bigMg, gradG, pcg)
+                call eq_strain_norm(gradG,gnorm)
+                if (gnorm > zero) then
+                    nflow(0:5)   = gradG(0:5)/gnorm
+                    dEps_vp(0:5) = dtsub*phi_F*nflow(0:5)
+
+                    ! Hardening rates at the same state as the flow
+                    ! direction, i.e. before the stress is advanced.
+                    call nova_wood_hardening(nflow, alpha, pc, cp, C_af, k_af, &
+                                             dpc, dalpha)
+                    pc         = pc         + dtsub*phi_F*dpc
+                    alpha(0:5) = alpha(0:5) + dtsub*phi_F*dalpha(0:5)
+                endif
+            endif
+
+            stress(0:5)  = stress(0:5)  + matmul(DEL, dEps_sub(0:5) - dEps_vp(0:5))
+            pstrain(0:5) = pstrain(0:5) + dEps_vp(0:5)
+
+        enddo
 
         return
 

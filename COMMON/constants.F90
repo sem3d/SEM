@@ -178,6 +178,9 @@ MODULE constants
     integer, parameter :: cKKin  = 8
     integer, parameter :: cRinf  = 9
     integer, parameter :: cBiso  = 10
+    !   Perzyna overstress properties
+    integer, parameter :: cVeta  = 11
+    integer, parameter :: cVexp  = 12
 
     !METHOD
     integer, parameter :: ISOTROPIC = 1, &

@@ -1,0 +1,15 @@
+-40.    # xmin (m)
+ 40.    # xmax (m)
+ 10.    # x element size (m)
+-40.    # ymin (m)
+ 40.    # ymax (m)
+ 10.    # y element size (m)
+  0.    # free surface elevation (m)
+2       # physical layers, top to bottom
+15. 3   # nonlinear soft soil: 3 x 5 m
+45. 5   # elastic weathered rock: 5 x 9 m
+2       # two PML elements on each enabled boundary
+2 0 1 1 1 1 1  # no top PML; bottom and all lateral PMLs enabled
+1       # 8-node linear hexahedra
+0       # no spherical-shell transform
+0       # no mirrors

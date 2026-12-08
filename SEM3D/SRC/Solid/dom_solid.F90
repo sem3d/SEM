@@ -61,8 +61,10 @@ contains
             ! number of material properties
             ! indexed as 0:nprops with 0 being rho
             if (nl_flag) then
-                ! rho, lam, mu, kappa, qp, qs + 5 (Syld,CKin,KKin,Rinf,Biso)
-                nprops = 10
+                ! rho, lam, mu, kappa, qp, qs
+                ! + 5 Lemaitre-Chaboche (Syld,CKin,KKin,Rinf,Biso)
+                ! + 2 Perzyna          (Veta,Vexp)
+                nprops = cVexp   ! 0:cVexp spans rho .. Perzyna exponent
             else
                 if (aniso) then
                     ! rho, lam, mu, kappa, qp, qs + 21
@@ -710,6 +712,24 @@ contains
         logical, intent(in) :: nl_flag
         real(fpp),parameter :: gamma_el = real(1.0d-5,fpp)
         real(fpp),parameter :: gamma_pl = real(1.0d-4,fpp)
+        ! PERZYNA OVERSTRESS PARAMETERS
+        !
+        ! Not exposed in material.spec yet, so they live here beside the other
+        ! Lemaitre-Chaboche parameters instead of being hard-coded inside the
+        ! GLL loop of calcul_forces_solid_nl.inc.
+        !
+        !   vp_eta : viscosity [s].  Sets the relaxation time of the
+        !            overstress, eta*syld/(3*mu*N).  Published back-analyses of
+        !            embankments and tunnels in soft clay (Boom Clay, London
+        !            Clay, Bangkok clay) sit around 1e-4 - 1e-2 s at seismic
+        !            loading rates.
+        !   vp_exp : Perzyna exponent N [-], >= 1.  N = 1 is the linear Perzyna
+        !            model; soft clays are usually fitted with 3-5.
+        !
+        ! check_viscoplasticity integrates the flow rule implicitly, so these
+        ! values do not constrain the time step.
+        real(fpp),parameter :: vp_eta = real(5.0d-4,fpp)
+        real(fpp),parameter :: vp_exp = real(5.0d0,fpp)
         !
         integer :: bnum, ee
         bnum = lnum/VCHUNK
@@ -733,6 +753,8 @@ contains
                 dom%props(ee,:,:,:,cRinf,bnum) = 0.0D0
                 dom%props(ee,:,:,:,cBiso,bnum) = 0.0D0
             endif
+            dom%props(ee,:,:,:,cVeta,bnum) = vp_eta
+            dom%props(ee,:,:,:,cVexp,bnum) = vp_exp
         endif
 
         if (dom%n_sls>0)  then
