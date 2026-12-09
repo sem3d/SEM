@@ -701,6 +701,19 @@ contains
         Tdomain%prot_at_time = Tdomain%config%prot_at_time
         if(Tdomain%config%nl_flag == 1) Tdomain%nl_flag = .true.
         if(Tdomain%config%use_avg == 1) Tdomain%use_avg = .true.
+        ! The nonlinear solid kernel advances dom%stress_ by one dt every time
+        ! it is called, so it is only correct for a stepper that evaluates the
+        ! internal forces once per step.  Timestep_LDDRK calls internal_forces
+        ! six times per step and would integrate the constitutive law six
+        ! times over, with the wrong increment each time.
+        if (Tdomain%nl_flag .and. Tdomain%TimeD%type_timeinteg /= TIME_INTEG_NEWMARK) then
+            if (rg==0) then
+                write(*,*) "***ERROR*** : nonlinear rheology requires the Newmark time scheme"
+                write(*,*) "              (type_timeinteg = 0); the multi-stage schemes would"
+                write(*,*) "              integrate the constitutive law once per stage."
+            end if
+            stop 1
+        end if
         if (rg==0) then
             if (Tdomain%TimeD%alpha /= 0.5 .or. Tdomain%TimeD%beta /= 0.5 .or. Tdomain%TimeD%gamma /= 1.) then
                 write(*,*) "***WARNING*** : Les parametres alpha,beta,gamma sont ignores dans cette version"

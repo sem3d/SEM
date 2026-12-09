@@ -40,6 +40,8 @@
 #define        kkin_(i,j,k,eb,ec)        m_kkin(IND_IJKE(i,j,k,eb,ec))
 #define        rinf_(i,j,k,eb,ec)        m_rinf(IND_IJKE(i,j,k,eb,ec))
 #define        biso_(i,j,k,eb,ec)        m_biso(IND_IJKE(i,j,k,eb,ec))
+#define        veta_(i,j,k,eb,ec)        m_veta(IND_IJKE(i,j,k,eb,ec))
+#define        vexp_(i,j,k,eb,ec)        m_vexp(IND_IJKE(i,j,k,eb,ec))
 #define      radius_(i,j,k,eb,ec)      m_radius(IND_IJKE(i,j,k,eb,ec))
 #define    strain_(n,i,j,k,eb,ec)   m_strain(IND_NIJKE(n,i,j,k,eb,ec))
 #define    stress_(n,i,j,k,eb,ec)   m_stress(IND_NIJKE(n,i,j,k,eb,ec))

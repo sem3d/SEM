@@ -70,6 +70,8 @@ contains
                 allocate(dom%nl_param%LMC%kkin_(0:ngll-1, 0:ngll-1, 0:ngll-1,0:nblocks-1, 0:VCHUNK-1))
                 allocate(dom%nl_param%LMC%rinf_(0:ngll-1, 0:ngll-1, 0:ngll-1,0:nblocks-1, 0:VCHUNK-1))
                 allocate(dom%nl_param%LMC%biso_(0:ngll-1, 0:ngll-1, 0:ngll-1,0:nblocks-1, 0:VCHUNK-1))
+                allocate(dom%nl_param%LMC%veta_(0:ngll-1, 0:ngll-1, 0:ngll-1,0:nblocks-1, 0:VCHUNK-1))
+                allocate(dom%nl_param%LMC%vexp_(0:ngll-1, 0:ngll-1, 0:ngll-1,0:nblocks-1, 0:VCHUNK-1))
                 ! internal variables
                 allocate(dom%radius_      (0:ngll-1, 0:ngll-1, 0:ngll-1,0:nblocks-1, 0:VCHUNK-1))
                 allocate(dom%stress_  (0:5,0:ngll-1, 0:ngll-1, 0:ngll-1,0:nblocks-1, 0:VCHUNK-1))
@@ -185,6 +187,8 @@ contains
             if(allocated(dom%nl_param%LMC%m_rinf))  deallocate(dom%nl_param%LMC%m_rinf)
             if(allocated(dom%nl_param%LMC%m_Ckin))  deallocate(dom%nl_param%LMC%m_Ckin)
             if(allocated(dom%nl_param%LMC%m_kkin))  deallocate(dom%nl_param%LMC%m_kkin)
+            if(allocated(dom%nl_param%LMC%m_veta))  deallocate(dom%nl_param%LMC%m_veta)
+            if(allocated(dom%nl_param%LMC%m_vexp))  deallocate(dom%nl_param%LMC%m_vexp)
             if(allocated(dom%nl_param%LMC       ))  deallocate(dom%nl_param%LMC)
             if(allocated(dom%nl_param           ))  deallocate(dom%nl_param)
             ! nonlinear internal variables
@@ -646,6 +650,24 @@ contains
         logical, intent(in) :: nl_flag
         real(fpp),parameter :: gamma_el = real(1.0d-5,fpp)
         real(fpp),parameter :: gamma_pl = real(1.0d-4,fpp)
+        ! PERZYNA OVERSTRESS PARAMETERS
+        !
+        ! They are not exposed in material.spec yet, so they live here next to
+        ! the other Lemaitre-Chaboche parameters instead of being hard-coded
+        ! inside the GLL loop of calcul_forces_solid_nl.inc.
+        !
+        !   vp_eta : viscosity [s].  Sets the relaxation time of the
+        !            overstress, eta*syld/(3*mu*N).  Published back-analyses
+        !            of embankments and tunnels in soft clay (Boom Clay,
+        !            London Clay, Bangkok clay) sit around 1e-4 - 1e-2 s for
+        !            seismic loading rates.
+        !   vp_exp : Perzyna exponent N [-], >= 1.  N = 1 is the linear
+        !            Perzyna model; soft clays are usually fitted with 3-5.
+        !
+        ! check_viscoplasticity integrates the flow rule implicitly, so these
+        ! values do not constrain the time step.
+        real(fpp),parameter :: vp_eta = real(5.0d-4,fpp)
+        real(fpp),parameter :: vp_exp = real(5.0d0,fpp)
         !
         integer :: bnum, ee
         bnum = lnum/VCHUNK
@@ -660,7 +682,7 @@ contains
                 dom%nl_param%LMC%syld_(:,:,:,bnum,ee) = gamma_el*mu*sqrt(3.0d0)
                 dom%nl_param%LMC%ckin_(:,:,:,bnum,ee) = mu
                 dom%nl_param%LMC%kkin_(:,:,:,bnum,ee) = 1.0d0/(sqrt(3.0d0)*(nlkp-gamma_el))
-                dom%nl_param%LMC%rinf_(:,:,:,bnum,ee) = mat%DRinf 
+                dom%nl_param%LMC%rinf_(:,:,:,bnum,ee) = mat%DRinf
                 dom%nl_param%LMC%biso_(:,:,:,bnum,ee) = mat%DBiso
             else
                 dom%nl_param%LMC%syld_(:,:,:,bnum,ee) = gamma_el*nlkp*sqrt(3.0d0)
@@ -669,6 +691,8 @@ contains
                 dom%nl_param%LMC%rinf_(:,:,:,bnum,ee) = 0.0D0
                 dom%nl_param%LMC%biso_(:,:,:,bnum,ee) = 0.0D0
             endif
+            dom%nl_param%LMC%veta_(:,:,:,bnum,ee) = vp_eta
+            dom%nl_param%LMC%vexp_(:,:,:,bnum,ee) = vp_exp
         endif
 
         if (dom%n_sls>0)  then

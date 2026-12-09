@@ -29,6 +29,9 @@ module champs_solid
         real(fpp), dimension (:,:,:,:,:), allocatable :: m_ckin
         real(fpp), dimension (:,:,:,:,:), allocatable :: m_kkin
         real(fpp), dimension (:,:,:,:,:), allocatable :: m_syld
+        ! PERZYNA OVERSTRESS PARAMETERS
+        real(fpp), dimension (:,:,:,:,:), allocatable :: m_veta ! viscosity [s]
+        real(fpp), dimension (:,:,:,:,:), allocatable :: m_vexp ! exponent N [-]
     end type lmc_param
 
     type :: nl_parameters  ! STRUCTURE CONTAINING NL PARAMETER SETS
