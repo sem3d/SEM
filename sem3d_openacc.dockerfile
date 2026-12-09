@@ -1,11 +1,20 @@
 FROM nvcr.io/nvidia/nvhpc:25.9-devel-cuda_multi-rockylinux9
 
 # =============================================================================
-# SEM3D - openacc-stable branch
+# SEM3D - GPU build (NVHPC + OpenACC)
 # Base:      NVHPC 25.9 + CUDA multi-arch, Rocky Linux 9
 # Compilers: nvfortran / nvc / nvc++ (NVIDIA HPC SDK)
 # MPI:       NVHPC bundled OpenMPI (built against nvfortran)
 # HDF5:      1.12.2 built from source, parallel + Fortran bindings
+#
+# The CPU counterpart is sem3d_cpu.dockerfile (gfortran + OpenMPI, no
+# OpenACC), which is the portable reference build.  Both images are kept on
+# both branches and are byte-identical between them, so a diff of the two
+# branches never shows container plumbing.
+#
+# BUILD_SOURCE=local (the default) builds whichever tree this file sits in.
+# SEM_BRANCH below only applies to BUILD_SOURCE=git, and names the branch
+# that carries the OpenACC work.
 # =============================================================================
 
 # -----------------------------------------------------------------------------

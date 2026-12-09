@@ -62,4 +62,5 @@ __pycache__/
 Dockerfile*
 .dockerignore
 run_hpc-sdk_container.sh
+run_cpu_container.sh
 workspace/
