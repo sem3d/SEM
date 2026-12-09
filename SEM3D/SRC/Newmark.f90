@@ -180,6 +180,11 @@ contains
         use stat, only : stat_starttick, stat_stoptick, STAT_FEXT
         use sf_coupling
         use surface_load
+#ifdef CARL_V2
+        use iso_c_binding, only : c_double
+        use carl_ph_client_f, only : carl_linked, carl_scatter_force, carl_gather_velocity
+        use carl_drm_v2, only : drm_v2_active, drm_v2_add_forces
+#endif
 
         implicit none
 
@@ -202,12 +207,23 @@ contains
         call internal_forces(Tdomain, 0, 1, ntime)
 
         ! External Forces
+#ifdef CARL_V2
+        if(Tdomain%logicD%any_source .and. .not. carl_linked())then
+#else
         if(Tdomain%logicD%any_source)then
+#endif
             call stat_starttick(STAT_FEXT)
             call external_forces(Tdomain,Tdomain%TimeD%rtime,ntime, 1)
             call stat_stoptick(STAT_FEXT)
         end if
+#ifdef CARL_V2
+        if (drm_v2_active() .and. .not. carl_linked()) &
+            call drm_v2_add_forces(Tdomain, real(Tdomain%TimeD%rtime + 0.5_fpp * Tdomain%TimeD%dtmin, c_double))
+#endif
 
+#ifdef CARL_V2
+        call carl_scatter_force(Tdomain%sdom%champs(1)%Veloc, async_q=1)
+#endif
         ! MPI communications
         call comm_forces(Tdomain,1)
         ! Neumann B.C.: associated forces
@@ -245,6 +261,10 @@ contains
         end if
         !- solid -> fluid coupling (normal dot velocity)
         call Newmark_Corrector_S(Tdomain)
+#endif
+#ifdef CARL_V2
+        call carl_gather_velocity(Tdomain%sdom%champs(0)%Veloc, Tdomain%sdom%champs(1)%Veloc, &
+                                  -0.5_c_double * real(Tdomain%TimeD%dtmin, c_double), async_q=1)
 #endif
 
         return
@@ -363,6 +383,9 @@ contains
         use dom_solid_dg
         use dom_solidpml
         use stat, only : stat_starttick, stat_stoptick, STAT_FSOL, STAT_FFLU, STAT_PSOL, STAT_PFLU, STAT_FSOL_DG
+#ifdef CARL_V2
+        use carl_ph_client_f, only : carl_linked
+#endif
         implicit none
 
         type(domain), intent(inout)   :: Tdomain
@@ -389,7 +412,11 @@ contains
         endif
 
         ! Elements solide pml
+#ifdef CARL_V2
+        if (Tdomain%spmldom%nglltot /= 0 .and. .not. carl_linked()) then
+#else
         if (Tdomain%spmldom%nglltot /= 0) then
+#endif
             call stat_starttick(STAT_PSOL)
             call newmark_predictor_solidpml(Tdomain%spmldom, Tdomain,0,1)
             call stat_stoptick(STAT_PSOL)
@@ -439,6 +466,9 @@ contains
         use dom_solid_dg
         use dom_solidpml
         use stat, only : stat_starttick, stat_stoptick, STAT_PSOL, STAT_FSOL, STAT_FSOL_DG
+#ifdef CARL_V2
+        use carl_ph_client_f, only : carl_linked
+#endif
         implicit none
 
         type(domain), intent(inout)   :: Tdomain
@@ -447,7 +477,11 @@ contains
         dt = Tdomain%TimeD%dtmin
         t = Tdomain%TimeD%rtime
         ! Si il existe des éléments PML solides
+#ifdef CARL_V2
+        if (Tdomain%spmldom%nglltot /= 0 .and. .not. carl_linked()) then
+#else
         if (Tdomain%spmldom%nglltot /= 0) then
+#endif
             call stat_starttick(STAT_PSOL)
             call newmark_corrector_solidpml(Tdomain%spmldom, dt, t, 0, 1)
             call stat_stoptick(STAT_PSOL)
@@ -481,6 +515,9 @@ contains
         use dom_fluidpml
         use smirror
         use stat, only : stat_starttick, stat_stoptick, STAT_FFLU, STAT_PFLU, STAT_FSOL, STAT_PSOL, STAT_FSOL_DG
+#ifdef CARL_V2
+        use carl_ph_client_f, only : carl_linked
+#endif
         implicit none
 
         type(domain), intent(inout)  :: Tdomain
@@ -586,14 +623,22 @@ contains
             call stat_stoptick(STAT_FSOL_DG)
         endif
         ! DOMAIN PML SOLID
+#ifdef CARL_V2
+        if (Tdomain%spmldom%nbelem>0 .and. .not. carl_linked()) then
+#else
         if (Tdomain%spmldom%nbelem>0) then
+#endif
             call stat_starttick(STAT_PSOL)
             call forces_int_sol_pml_mainloop(Tdomain%spmldom, i1)
             call stat_stoptick(STAT_PSOL)
         end if
 
         ! Couplage interface solide / PML
+#ifdef CARL_V2
+        if (Tdomain%spmldom%nglltot > 0 .and. .not. carl_linked()) then
+#else
         if (Tdomain%spmldom%nglltot > 0) then
+#endif
             call couplage_pml_solid(Tdomain, Tdomain%sdom, Tdomain%spmldom, i0, i1)
         endif
 

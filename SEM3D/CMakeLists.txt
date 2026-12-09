@@ -59,7 +59,6 @@ set(SEM3D_SOURCES_F
     ${PRJ}/SRC/SolidDG/calcul_forces_solid_dg.F90
     ${PRJ}/SRC/SolidDG/dom_solid_dg.F90
     ${PRJ}/SRC/compute_GLL.f90
-    ${PRJ}/SRC/courant.f90
     ${PRJ}/SRC/define_arrays.F90
     ${PRJ}/SRC/define_Neumann_properties.f90
     ${PRJ}/SRC/double_couple.f90
@@ -168,11 +167,14 @@ else(OPT_MPI)
 endif(OPT_MPI)
 
 ### MAIN FILES
-set(SEM3D_LIB_SOURCES_F
+set(SEM3D_CORE_SOURCES_F
     ${SEM3D_SOURCES_F}
-    ${PRJ}/SRC/Newmark.f90
     ${PRJ}/SRC/deallocate_domain.f90
     ${PRJ}/SRC/allocate_domain.f90
+    )
+set(SEM3D_V1_EXTRA_SOURCES_F
+    ${PRJ}/SRC/courant.f90
+    ${PRJ}/SRC/Newmark.f90
     ${PRJ}/SRC/carl.F90
     ${PRJ}/SRC/drive_sem.f90
     )
@@ -218,31 +220,86 @@ function(sem3d_preprocess_list in_list out_var)
   set(${out_var} "${res}" PARENT_SCOPE)
 endfunction()
 
+function(sem3d_preprocess_v2_list in_list out_var)
+  set(res "")
+  foreach(src ${${in_list}})
+    get_filename_component(fname ${src} NAME)
+    set(out ${CMAKE_BINARY_DIR}/v2_pre/${fname})
+    set(srcdep "${out}.d")
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/v2_pre)
+    add_custom_command(
+        OUTPUT ${out}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/v2_pre
+        COMMAND ${CMAKE_COMMAND} -E touch ${srcdep}
+        COMMAND ${CPP_EXECUTABLE} -nostdinc -MT ${out} -MD -MF ${srcdep} -C -DCARL_V2 ${CUSTOM_FLAGS} -o ${out} ${src}
+        COMMAND sed -i "s/ *%_NEWLINE_% */\\n/g" ${out}
+        DEPENDS ${src}
+        DEPFILE ${srcdep}
+        COMMENT "Preprocessing V2 ${fname}"
+        VERBATIM
+    )
+    list(APPEND res ${out})
+  endforeach()
+  set(${out_var} "${res}" PARENT_SCOPE)
+endfunction()
+
 set(SEM3D_MAIN_F      ${PRJ}/SRC/main.F90)
 set(SEM3D_MAIN_CARL_F ${PRJ}/SRC/main_carl.F90)
-sem3d_preprocess_list(SEM3D_LIB_SOURCES_F SEM3D_LIB_PRE)
-sem3d_preprocess_list(SEM3D_MAIN_F        SEM3D_MAIN_PRE)
-sem3d_preprocess_list(SEM3D_MAIN_CARL_F   SEM3D_MAIN_CARL_PRE)
+sem3d_preprocess_list(SEM3D_CORE_SOURCES_F     SEM3D_CORE_PRE)
+sem3d_preprocess_list(SEM3D_V1_EXTRA_SOURCES_F SEM3D_V1_EXTRA_PRE)
+sem3d_preprocess_list(SEM3D_MAIN_F             SEM3D_MAIN_PRE)
+sem3d_preprocess_list(SEM3D_MAIN_CARL_F        SEM3D_MAIN_CARL_PRE)
 
-add_library(sem3d_objs OBJECT ${SEM3D_LIB_PRE} ${SEM_COMMON_SRC_C})
-set_target_properties(sem3d_objs PROPERTIES
+add_library(sem3d_core_objs OBJECT ${SEM3D_CORE_PRE} ${SEM_COMMON_SRC_C})
+set_target_properties(sem3d_core_objs PROPERTIES
   COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
   Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d)
 
-add_executable(sem3d.exe $<TARGET_OBJECTS:sem3d_objs> ${SEM3D_MAIN_PRE})
+add_library(sem3d_v1_objs OBJECT ${SEM3D_V1_EXTRA_PRE})
+set_target_properties(sem3d_v1_objs PROPERTIES
+  COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
+  Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d)
+
+add_executable(sem3d.exe $<TARGET_OBJECTS:sem3d_core_objs> $<TARGET_OBJECTS:sem3d_v1_objs> ${SEM3D_MAIN_PRE})
 target_link_libraries(sem3d.exe ${SEM_EXTRA_LIBS})
 set_target_properties(sem3d.exe PROPERTIES
   COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
   Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d)
 install(TARGETS sem3d.exe RUNTIME DESTINATION bin)
 
-add_executable(sem3d_carl.exe $<TARGET_OBJECTS:sem3d_objs> ${SEM3D_MAIN_CARL_PRE})
+add_executable(sem3d_carl.exe $<TARGET_OBJECTS:sem3d_core_objs> $<TARGET_OBJECTS:sem3d_v1_objs> ${SEM3D_MAIN_CARL_PRE})
 target_link_libraries(sem3d_carl.exe ${SEM_EXTRA_LIBS})
 set_target_properties(sem3d_carl.exe PROPERTIES
   COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
   Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d
   LINKER_LANGUAGE Fortran)
 install(TARGETS sem3d_carl.exe RUNTIME DESTINATION bin)
+
+# --- Non-intrusive CArl V2 target (sem3d_carl_v2.exe) ---
+set(CARL_V2_SRC_DIR "/lus/work/CT10/cad17607/fgatti/carl-ssi/src/CArl/Cpp/src/common/carl_v2"
+    CACHE PATH "Path to CArl V2 thin client sources")
+if (EXISTS "${CARL_V2_SRC_DIR}/carl_ph_client.c")
+  set(SEM3D_V2_SOURCES_F
+      ${CARL_V2_SRC_DIR}/carl_ph_client_f.F90
+      ${PRJ}/SRC/courant.f90
+      ${PRJ}/SRC/carl_drm_v2.F90
+      ${PRJ}/SRC/Newmark.f90
+      ${PRJ}/SRC/carl_state_sem3d.F90
+      ${PRJ}/SRC/carl.F90
+      ${PRJ}/SRC/drive_sem.f90
+      ${PRJ}/SRC/main_carl_v2.F90
+      )
+  sem3d_preprocess_v2_list(SEM3D_V2_SOURCES_F SEM3D_V2_PRE)
+  add_library(carl_ph_client_sem3d STATIC ${CARL_V2_SRC_DIR}/carl_ph_client.c)
+  set_target_properties(carl_ph_client_sem3d PROPERTIES C_STANDARD 11)
+  add_executable(sem3d_carl_v2.exe $<TARGET_OBJECTS:sem3d_core_objs> ${SEM3D_V2_PRE})
+  target_link_libraries(sem3d_carl_v2.exe carl_ph_client_sem3d ${SEM_EXTRA_LIBS})
+  set_target_properties(sem3d_carl_v2.exe PROPERTIES
+    COMPILE_FLAGS "-I${SEMLIBDIR}/sem3d_v2 -I${SEMLIBDIR}/sem3d -I${SEMLIBDIR}/common"
+    Fortran_MODULE_DIRECTORY ${SEMLIBDIR}/sem3d_v2
+    LINKER_LANGUAGE Fortran)
+  install(TARGETS sem3d_carl_v2.exe RUNTIME DESTINATION bin)
+endif()
 
 # this might be needed since I don't expect cmake to infer CXX from the .ii extension
 #set_property(SOURCE "${output_file}" TARGET_DIRECTORY my_target PROPERTY LANGUAGE CXX)

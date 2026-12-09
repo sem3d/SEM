@@ -37,6 +37,9 @@ contains
     subroutine Compute_Courant (Tdomain,rg)
 
         use sdomain
+#ifdef CARL_V2
+        use carl_ph_client_f, only : carl_get_dt_override
+#endif
         use constants
         use dom_solid
         use dom_solid_dg
@@ -160,6 +163,14 @@ contains
         endif
 
         ! CArl mode: override dt before PML/source init so PML coefficients use coupled dt
+#ifdef CARL_V2
+        if (carl_get_dt_override() > 0.0d0) then
+            if (rg == 0) write(*,'(a,es14.6,a,es14.6,a)') &
+                "[carl-v2] Compute_Courant override: dt = ", carl_get_dt_override(), " (Courant dt was ", dt, ")"
+            Tdomain%TimeD%dtmin = carl_get_dt_override()
+            Tdomain%TimeD%ntimeMax = int(Tdomain%TimeD%Duration / Tdomain%TimeD%dtmin)
+        end if
+#endif
         block
             logical :: carl_ex
             integer :: carl_u, carl_ios, carl_p

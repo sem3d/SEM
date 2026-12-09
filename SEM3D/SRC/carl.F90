@@ -301,30 +301,40 @@ contains
 
     integer function find_node_by_xyz(x, y, z) result(idx)
         real(fpp), intent(in) :: x, y, z
-        integer(int64) :: q(3), km(3)
-        integer :: lo, hi, mid, cand
+        integer(int64) :: q0(3), q(3), km(3)
+        integer :: lo, hi, mid, cand, dx, dy, dz
         idx = -1
         if (c_nsolid == 0 .or. .not. allocated(c_kord)) return
-        lo = 1; hi = c_nsolid
-        q(1) = nint(x * 1.0d6, int64)
-        q(2) = nint(y * 1.0d6, int64)
-        q(3) = nint(z * 1.0d6, int64)
-        do while (lo <= hi)
-            mid = (lo + hi) / 2
-            cand = c_kord(mid)
-            km = c_kgrid(:, cand + 1)
-            if (all(km == q)) then
-                if (abs(c_xyz(0, cand) - x) < 1e-5_fpp .and. &
-                    abs(c_xyz(1, cand) - y) < 1e-5_fpp .and. &
-                    abs(c_xyz(2, cand) - z) < 1e-5_fpp) then
-                    idx = cand
-                end if
-                return
-            else if (key_lt(km, q)) then
-                lo = mid + 1
-            else
-                hi = mid - 1
-            end if
+        q0(1) = nint(x * 1.0d6, int64)
+        q0(2) = nint(y * 1.0d6, int64)
+        q0(3) = nint(z * 1.0d6, int64)
+        do dz = 0, 2
+          do dy = 0, 2
+            do dx = 0, 2
+              q(1) = q0(1) + merge(0_int64, merge(1_int64, -1_int64, dx == 1), dx == 0)
+              q(2) = q0(2) + merge(0_int64, merge(1_int64, -1_int64, dy == 1), dy == 0)
+              q(3) = q0(3) + merge(0_int64, merge(1_int64, -1_int64, dz == 1), dz == 0)
+              lo = 1; hi = c_nsolid
+              do while (lo <= hi)
+                  mid = (lo + hi) / 2
+                  cand = c_kord(mid)
+                  km = c_kgrid(:, cand + 1)
+                  if (all(km == q)) then
+                      if (abs(c_xyz(0, cand) - x) < 1e-5_fpp .and. &
+                          abs(c_xyz(1, cand) - y) < 1e-5_fpp .and. &
+                          abs(c_xyz(2, cand) - z) < 1e-5_fpp) then
+                          idx = cand
+                          return
+                      end if
+                      exit
+                  else if (key_lt(km, q)) then
+                      lo = mid + 1
+                  else
+                      hi = mid - 1
+                  end if
+              end do
+            end do
+          end do
         end do
     end function find_node_by_xyz
 

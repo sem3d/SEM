@@ -29,6 +29,9 @@ subroutine sem(master_superviseur, communicateur, communicateur_global)
     use sem_c_bindings
     use stat, only : stat_starttick, stat_stoptick, stat_init, stat_finalize, STAT_START
     use mcarl, only : carl_active, carl_run
+#ifdef CARL_V2
+    use carl_ph_client_f, only : carl_is_active
+#endif
 
     implicit none
 
@@ -94,7 +97,13 @@ subroutine sem(master_superviseur, communicateur, communicateur_global)
     enddo
     call stat_stoptick(STAT_START)
 
+#ifdef CARL_V2
+    if (carl_is_active()) then
+        call TIME_STEPPING(Tdomain,isort,ntime)
+    else if (carl_active()) then
+#else
     if (carl_active()) then
+#endif
         call carl_run(Tdomain, ntime)
     else
         call TIME_STEPPING(Tdomain,isort,ntime)
@@ -355,6 +364,10 @@ subroutine TIME_STEPPING(Tdomain,isort,ntime)
     use dom_fluid, only : start_domain_fluid, stop_domain_fluid
     use dom_fluidpml, only : start_domain_fluidpml, stop_domain_fluidpml
     use sf_coupling, only : start_sf_coupling, stop_sf_coupling
+#ifdef CARL_V2
+    use carl_ph_client_f, only : carl_is_active, carl_set_range, carl_step, carl_output_on
+    use carl_state_sem3d, only : carl_sem3d_setup, carl_sem3d_state
+#endif
     implicit none
 
     type(domain), intent(inout) :: Tdomain
@@ -371,6 +384,9 @@ subroutine TIME_STEPPING(Tdomain,isort,ntime)
     integer :: time_now_s
     real(kind=8) :: remaining_time
     integer :: code, n
+#ifdef CARL_V2
+    integer :: carl_act
+#endif
 
     rg = Tdomain%rank
     nb_procs = Tdomain%nb_procs
@@ -427,7 +443,17 @@ subroutine TIME_STEPPING(Tdomain,isort,ntime)
     call start_domain_fluid(Tdomain, Tdomain%fdom)
     call start_domain_fluidpml(Tdomain, Tdomain%fpmldom)
     call start_sf_coupling(Tdomain)
+#ifdef CARL_V2
+    if (carl_is_active()) then
+        call carl_sem3d_setup(Tdomain)
+        call carl_set_range(Tdomain%TimeD%NtimeMin, Tdomain%TimeD%NtimeMax)
+    end if
+    ntime = Tdomain%TimeD%NtimeMin - 1
+    do while (carl_step(ntime, carl_act))
+        call carl_sem3d_state(Tdomain, carl_act)
+#else
     do ntime = Tdomain%TimeD%NtimeMin, Tdomain%TimeD%NtimeMax
+#endif
 
         protection = 0
         if (interrupt > 0) then
@@ -455,7 +481,11 @@ subroutine TIME_STEPPING(Tdomain,isort,ntime)
         !---------------------------------------------------------!
         !- logical end of run
         !---------------------------------------------------------!
+#ifdef CARL_V2
+        if (.not. carl_is_active() .and. ntime == Tdomain%TimeD%NtimeMax-1) then
+#else
         if(ntime == Tdomain%TimeD%NtimeMax-1)then
+#endif
             interrupt = 1
         endif
 
@@ -509,6 +539,9 @@ subroutine TIME_STEPPING(Tdomain,isort,ntime)
         !---------------------------------------------------------!
         !- SNAPSHOTS
         !---------------------------------------------------------!
+#ifdef CARL_V2
+        if (carl_output_on()) then
+#endif
         if(i_snap == 0 .and. Tdomain%logicD%save_snapshots) then
             !$acc update host(Tdomain%sdom%champs(0)%Depla, Tdomain%sdom%champs(0)%Veloc, Tdomain%sdom%champs(1)%Veloc) async(2) wait(1)
             !$acc update host(Tdomain%fdom%champs(0)%Phi, Tdomain%fdom%champs(0)%VelPhi, Tdomain%fdom%champs(1)%ForcesFl) async(2) wait(1)
@@ -541,6 +574,9 @@ subroutine TIME_STEPPING(Tdomain,isort,ntime)
             call flushAllCapteurs(Tdomain)
             call save_checkpoint(Tdomain, Tdomain%TimeD%rtime, ntime, Tdomain%TimeD%dtmin, isort)
         endif
+#ifdef CARL_V2
+        end if
+#endif
         call stat_stoptick(STAT_IO)
 
         !---------------------------------------------------------!
