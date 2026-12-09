@@ -1,15 +1,21 @@
 FROM ubuntu:24.04
 
 # =============================================================================
-# SEM3D - main-next branch, CPU build
+# SEM3D - CPU build (gfortran + OpenMPI)
 # Base:      Ubuntu 24.04 LTS
 # Compilers: gfortran / gcc / g++
 # MPI:       Debian/Ubuntu OpenMPI
 # HDF5:      distribution libhdf5-openmpi-dev (parallel + Fortran bindings)
 #
-# The GPU image is sem3d_openacc.dockerfile (NVHPC + OpenACC, openacc-stable).
-# This one builds no OpenACC: it is the portable reference build, and it is
-# what the nonlinear/viscoplastic work is validated against.
+# This image builds no OpenACC: it is the portable reference build, and it is
+# what the nonlinear/viscoplastic work is validated against.  The GPU
+# counterpart is sem3d_openacc.dockerfile (NVHPC + OpenACC).  Both images are
+# kept on both branches and are byte-identical between them, so a diff of the
+# two branches never shows container plumbing.
+#
+# BUILD_SOURCE=local (the default) builds whichever tree this file sits in.
+# SEM_BRANCH below only applies to BUILD_SOURCE=git, and names the branch that
+# carries the portable CPU line.
 # =============================================================================
 
 # -----------------------------------------------------------------------------
