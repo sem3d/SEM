@@ -106,7 +106,8 @@ contains
         Tdomain%has_station = .false. !Stations other than Total Energy
 
 
-        Tdomain%out_var_offset = 0
+        ! valuecache(1,ni) holds rtime; start variable offsets at 1 so ioff=offset+1 >= 2
+        Tdomain%out_var_offset = 1
         do i = 0,size(Tdomain%out_var_capt)-2
             if (Tdomain%out_var_capt(i) == 1) then
                 Tdomain%out_var_offset(i+1) = Tdomain%out_var_offset(i) + OUT_VAR_DIMS_3D(i)
@@ -253,6 +254,7 @@ contains
             enddo
             listeCapteur => localCapteurs(0)
         endif
+        if (nCapteursOnRank.gt.0) then
         !$acc enter data    copyin(localCapteurs)
         do c = 0,nCapteursOnRank-1
             !$acc enter data &
@@ -277,6 +279,7 @@ contains
             !$acc&      copyin(localCapteurs(c)%doutz) &
             !$acc&
         end do
+        endif
         if(periodeRef < 1) periodeRef = 1
 
         ! Energy outputs
@@ -358,6 +361,7 @@ contains
         real(fpp) :: rtime
         rtime = TDomain%timeD%rtime
         do_flush = .false.
+        if (nCapteursOnRank .le. 0) return
         ! Here, icache is the next position to write, starts at 1
         do c = 0,nCapteursOnRank-1
             !$acc update device(localCapteurs(c)%icache) async(2)

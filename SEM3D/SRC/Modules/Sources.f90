@@ -197,17 +197,35 @@ contains
         implicit none
         type(source), intent(in)  :: Sour
         real(fpp), intent(in)     :: tt
-        integer :: i
+        integer :: i, lo, hi, mid
+        real(fpp) :: dt0
 
         if(tt < Sour%time(0)) then
             Source_File = 0.
         else if(tt >= Sour%time(Sour%Nt-1)) then
             Source_File = Sour%ampli(Sour%Nt-1)
         else
+            ! O(1) direct index for uniform time grid, with O(log Nt) binary-search fallback
+            dt0 = Sour%time(1) - Sour%time(0)
             i = 1
-            do while(tt > Sour%time(i))
-                i = i + 1
-            end do
+            if (dt0 > 0.0_fpp) then
+                i = int((tt - Sour%time(0)) / dt0) + 1
+                if (i < 1) i = 1
+                if (i >= Sour%Nt) i = Sour%Nt - 1
+            end if
+            if (.not. (tt >= Sour%time(i-1) .and. tt <= Sour%time(i))) then
+                lo = 0
+                hi = Sour%Nt - 1
+                do while (hi - lo > 1)
+                    mid = (lo + hi) / 2
+                    if (tt >= Sour%time(mid)) then
+                        lo = mid
+                    else
+                        hi = mid
+                    end if
+                end do
+                i = hi
+            end if
             Source_File = Sour%ampli(i-1) + (tt-Sour%time(i-1))*(Sour%ampli(i)-Sour%ampli(i-1))/(Sour%time(i)-Sour%time(i-1))
         endif
         return

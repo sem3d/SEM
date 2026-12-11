@@ -694,6 +694,7 @@ contains
 
                 ! TAG_SOURCE
                 ft = CompSource(Tdomain%sSource(ns), t, ntimecur)
+                if (ft == 0.0_fpp) cycle
 
                 if(Tdomain%sSource(ns)%i_type_source == 1 .or. Tdomain%sSource(ns)%i_type_source == 2) then
                     ! collocated force in solid
